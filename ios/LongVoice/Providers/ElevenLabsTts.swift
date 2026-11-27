@@ -19,8 +19,9 @@ final class ElevenLabsTts {
         let parts = outputFormat.split(separator: "_")
         self.bitrateKbps = parts.last.flatMap { Double($0) } ?? 128.0
         let cfg = URLSessionConfiguration.default
+        cfg.waitsForConnectivity = true
         cfg.timeoutIntervalForRequest = 30
-        cfg.timeoutIntervalForResource = 30
+        cfg.timeoutIntervalForResource = 60
         self.session = URLSession(configuration: cfg)
     }
 

@@ -19,7 +19,7 @@ struct LongVoiceApp: App {
                 }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active && started { model.becameActive() }
+            if started { model.scenePhaseChanged(phase) }
         }
     }
 }

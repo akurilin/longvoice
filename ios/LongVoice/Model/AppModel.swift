@@ -1,6 +1,8 @@
 import AVFoundation
 import MediaPlayer
+import Network
 import Observation
+import SwiftUI
 import UIKit
 
 /// An error shown in the banner.
@@ -60,15 +62,35 @@ final class AppModel {
     @ObservationIgnored private var unduckWork: DispatchWorkItem?
     @ObservationIgnored private var noticeWork: DispatchWorkItem?
     @ObservationIgnored private let defaults = UserDefaults.standard
+    @ObservationIgnored private let pathMonitor = NWPathMonitor()
+    @ObservationIgnored private var lastNetworkSatisfied: Bool?
+    @ObservationIgnored private var inBackground = false
+    @ObservationIgnored private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+    @ObservationIgnored private var pausedByInterruption = false
+    /// True when Live Voice was stopped because the user paused or stopped playback,
+    /// so resuming playback brings Live Voice back automatically.
+    @ObservationIgnored private var resumeLiveOnResume = false
 
     init() {
         appConfig = LocalAppConfig.load()
         rebuildProviders()
 
         player.report = { [unowned self] in self.session.onPlayback($0) }
-        player.onPlayingChange = { [unowned self] in self.updateNowPlaying(playing: $0) }
+        player.onPlayingChange = { [unowned self] _ in self.updateNowPlaying() }
         audio.onMicChunk = { [unowned self] in self.onMicChunk($0, rms: $1) }
-        audio.onInterruption = { [unowned self] in if self.player.isPlaying { self.pause() } }
+        audio.onInterruption = { [unowned self] in
+            if self.player.isPlaying {
+                self.pausedByInterruption = true
+                self.pause()
+            }
+        }
+        audio.onInterruptionEnded = { [unowned self] shouldResume in
+            if self.micOn { self.session.ensureSttConnected() }
+            if self.pausedByInterruption {
+                self.pausedByInterruption = false
+                if shouldResume { self.resume() }
+            }
+        }
         audio.onOutputLost = { [unowned self] in if self.player.isPlaying { self.pause() } }
     }
 
@@ -77,6 +99,7 @@ final class AppModel {
         _ = player // wire the engine rebuild hooks before the engine first starts
         audio.start()
         setupRemoteCommands()
+        startNetworkMonitor()
         if let s = settings { player.setRate(s.playbackSpeed) }
         checkMissingKeys()
         loadVoices()
@@ -124,35 +147,44 @@ final class AppModel {
             return
         }
         vad = LocalVad()
+        resumeLiveOnResume = false
         micOn = true
+        updateBackgroundExecution()
+        updateNowPlaying()
         await session.startListening()
     }
 
     func endLive() {
+        resumeLiveOnResume = false
         micOn = false
         partial = ""
         level = 0
         try? audio.setLive(false)
         session.endSession()
+        updateBackgroundExecution()
+        updateNowPlaying()
     }
 
     func pause() {
         player.pause()
         session.userPause()
+        suspendLiveForPlaybackControl()
     }
 
     func resume() {
-        player.resume()
+        restoreLiveIfNeeded()
         session.userResume()
     }
 
     func stop() {
+        suspendLiveForPlaybackControl()
         session.stopAll()
     }
 
     /// Read an answer aloud from the sentence starting at `wordIndex`, or with no index, from where
     /// the listener stopped hearing it.
     func playFrom(_ messageId: String, wordIndex: Int? = nil) {
+        restoreLiveIfNeeded()
         audio.ensureRunning()
         session.playFrom(messageId: messageId, wordIndex: wordIndex)
     }
@@ -161,6 +193,7 @@ final class AppModel {
     func resetSession() {
         let keepMic = micOn
         let currentSettings = settings ?? appConfig.defaultSettings
+        resumeLiveOnResume = false
         player.reset(epoch: 0, paused: true)
         session?.destroy()
         messages = []
@@ -173,6 +206,8 @@ final class AppModel {
         lastPlayingId = nil
         state = .idle
         createSession(initialSettings: currentSettings)
+        updateBackgroundExecution()
+        updateNowPlaying()
         if keepMic {
             Task { await session.startListening() }
         }
@@ -226,10 +261,104 @@ final class AppModel {
         }
     }
 
-    /// Returning to the foreground: the audio engine or STT socket may have been suspended.
-    func becameActive() {
-        audio.ensureRunning()
-        if micOn { session.ensureSttConnected() }
+    /// Tracks foreground/background transitions so conversations keep working when locked or minimized.
+    func scenePhaseChanged(_ phase: ScenePhase) {
+        switch phase {
+        case .active:
+            inBackground = false
+            endBackgroundTask()
+            audio.ensureRunning()
+            if micOn {
+                session.ensureSttConnected()
+            } else if resumeLiveOnResume && busy {
+                restoreLiveIfNeeded()
+            }
+        case .background, .inactive:
+            inBackground = true
+        @unknown default:
+            break
+        }
+        updateBackgroundExecution()
+        updateNowPlaying()
+    }
+
+    private func startNetworkMonitor() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let satisfied = path.status == .satisfied
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let wasSatisfied = self.lastNetworkSatisfied
+                self.lastNetworkSatisfied = satisfied
+                if satisfied && wasSatisfied == false && self.micOn {
+                    self.session.onNetworkRestored()
+                }
+            }
+        }
+        pathMonitor.start(queue: .main)
+    }
+
+    private func updateBackgroundExecution() {
+        // Keep the audio session alive while waiting for an answer with the mic off (thinking/preparing).
+        audio.setKeepAlive(!micOn && busy)
+        if inBackground && (micOn || busy) {
+            beginBackgroundTaskIfNeeded()
+        } else {
+            endBackgroundTask()
+        }
+    }
+
+    private func beginBackgroundTaskIfNeeded() {
+        guard bgTaskId == .invalid else { return }
+        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "LongVoiceConversation") { [weak self] in
+            Task { @MainActor [weak self] in self?.endBackgroundTask() }
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard bgTaskId != .invalid else { return }
+        let id = bgTaskId
+        bgTaskId = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
+    /// Stop Live Voice (mic + STT) when playback is paused or stopped, remembering to bring it back on resume.
+    private func suspendLiveForPlaybackControl() {
+        guard micOn else { return }
+        resumeLiveOnResume = true
+        micOn = false
+        partial = ""
+        level = 0
+        try? audio.setLive(false)
+        session.endSession()
+        updateBackgroundExecution()
+        updateNowPlaying()
+    }
+
+    /// Restore Live Voice when resuming playback after a pause or stop.
+    private func restoreLiveIfNeeded() {
+        guard resumeLiveOnResume, !micOn, appConfig.missingKeys.isEmpty else { return }
+        if AVAudioApplication.shared.recordPermission == .granted {
+            do {
+                try audio.setLive(true)
+                resumeLiveOnResume = false
+                vad = LocalVad()
+                micOn = true
+                updateBackgroundExecution()
+                updateNowPlaying()
+                Task { await session.startListening() }
+            } catch {
+                // If iOS blocks starting the mic while backgrounded/locked, let playback resume
+                // and automatically restore Live Voice once the app returns to the foreground.
+                if !inBackground {
+                    resumeLiveOnResume = false
+                    self.error = AppError(code: "mic_unavailable", message: "The microphone couldn't start.", retryable: true,
+                                          help: "Another app may be using it. Tap Retry.")
+                }
+            }
+        } else {
+            resumeLiveOnResume = false
+            Task { await startLive() }
+        }
     }
 
     // MARK: - Provider & Session setup
@@ -287,6 +416,11 @@ final class AppModel {
             self.state = st
             self.hasSuspended = suspended
             self.activity = act
+            if st == .paused && self.micOn {
+                self.suspendLiveForPlaybackControl()
+            }
+            self.updateBackgroundExecution()
+            self.updateNowPlaying()
         }
         s.onPartial = { [unowned self] text in
             self.partial = text
@@ -312,6 +446,9 @@ final class AppModel {
         s.onPlaybackResume = { [unowned self] epoch, fromStart in
             guard epoch == self.player.epoch else { return }
             self.player.resume(fromSegmentStart: fromStart)
+        }
+        s.onPlaybackStopped = { [unowned self] in
+            if self.micOn { self.suspendLiveForPlaybackControl() }
         }
         s.onEnqueueSegment = { [unowned self] header, audioData in
             self.player.enqueue(header, audio: audioData)
@@ -470,12 +607,17 @@ final class AppModel {
         }
     }
 
-    private func updateNowPlaying(playing: Bool) {
+    private func updateNowPlaying() {
+        if !micOn && state == .idle && messages.isEmpty {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
         let question = messages.last(where: { $0.role == .user })?.text ?? "Long Voice"
+        let status = searching ? "Searching the web…" : state.label
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
             MPMediaItemPropertyTitle: question,
-            MPMediaItemPropertyArtist: "Long Voice",
-            MPNowPlayingInfoPropertyPlaybackRate: playing ? (settings?.playbackSpeed ?? 1) : 0,
+            MPMediaItemPropertyArtist: "Long Voice · \(status)",
+            MPNowPlayingInfoPropertyPlaybackRate: player.isPlaying ? (settings?.playbackSpeed ?? 1) : 0,
         ]
     }
 

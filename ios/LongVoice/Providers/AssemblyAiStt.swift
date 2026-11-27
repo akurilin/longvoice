@@ -55,6 +55,7 @@ final class AssemblyAiStt {
 
 private final class AssemblyAiStreamConnection: NSObject, SttStream, URLSessionWebSocketDelegate {
     private static let terminateGraceSeconds: TimeInterval = 2.0
+    private static let pingIntervalSeconds: TimeInterval = 20.0
     private static let maxAudioInFlight = 20
 
     private let request: URLRequest
@@ -67,6 +68,7 @@ private final class AssemblyAiStreamConnection: NSObject, SttStream, URLSessionW
     private var closedByUs = false
     private var lastError: String?
     private var audioInFlight = 0
+    private var pingTimer: Timer?
     private var openContinuation: CheckedContinuation<Void, Error>?
 
     init(request: URLRequest, providerName: String, events: SttEvents) {
@@ -105,6 +107,7 @@ private final class AssemblyAiStreamConnection: NSObject, SttStream, URLSessionW
         DispatchQueue.main.async {
             guard !self.closedByUs else { return }
             self.closedByUs = true
+            self.stopPing()
             let ws = self.task
             if let ws {
                 ws.send(.string(#"{"type":"Terminate"}"#)) { _ in }
@@ -120,6 +123,27 @@ private final class AssemblyAiStreamConnection: NSObject, SttStream, URLSessionW
                 cont.resume(throwing: CancellationError())
             }
         }
+    }
+
+    private func startPing(on ws: URLSessionWebSocketTask) {
+        stopPing()
+        pingTimer = Timer.scheduledTimer(withTimeInterval: Self.pingIntervalSeconds, repeats: true) { [weak self, weak ws] _ in
+            guard let self, let ws, self.task === ws, !self.closedByUs else { return }
+            ws.sendPing { [weak self, weak ws] err in
+                guard let err else { return }
+                DispatchQueue.main.async {
+                    guard let self, let ws, self.task === ws, !self.closedByUs else { return }
+                    self.lastError = self.lastError ?? err.localizedDescription
+                    ws.cancel(with: .goingAway, reason: nil)
+                    self.handleClosed(detail: self.lastError ?? "ping failed")
+                }
+            }
+        }
+    }
+
+    private func stopPing() {
+        pingTimer?.invalidate()
+        pingTimer = nil
     }
 
     // MARK: - Receive loop (main queue)
@@ -150,6 +174,7 @@ private final class AssemblyAiStreamConnection: NSObject, SttStream, URLSessionW
         switch type {
         case "Begin":
             begun = true
+            if let ws = task { startPing(on: ws) }
             if let cont = openContinuation {
                 openContinuation = nil
                 cont.resume()
@@ -177,6 +202,7 @@ private final class AssemblyAiStreamConnection: NSObject, SttStream, URLSessionW
     }
 
     private func handleClosed(detail: String) {
+        stopPing()
         task = nil
         session?.finishTasksAndInvalidate()
         if !begun {

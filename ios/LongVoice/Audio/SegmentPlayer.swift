@@ -77,7 +77,7 @@ final class SegmentPlayer {
         held = true
         guard let item = current, playing else { return }
         item.lastFrame = position(of: item)
-        audio.playerNode.pause()
+        if audio.playerNode.engine != nil { audio.playerNode.pause() }
         setPlaying(false)
         reportProgress(item)
     }
@@ -93,6 +93,10 @@ final class SegmentPlayer {
         if fromSegmentStart || needsReschedule {
             schedule(item, from: fromSegmentStart ? 0 : item.lastFrame)
         } else if !playing {
+            guard audio.playerNode.engine != nil, audio.engine.isRunning else {
+                needsReschedule = true
+                return
+            }
             audio.playerNode.play()
             setPlaying(true)
         }
@@ -123,7 +127,13 @@ final class SegmentPlayer {
     private func schedule(_ item: Item, from frame: AVAudioFramePosition) {
         token += 1
         let myToken = token
+        audio.ensureRunning()
         let node = audio.playerNode
+        guard node.engine != nil, audio.engine.isRunning else {
+            needsReschedule = true
+            setPlaying(false)
+            return
+        }
         node.stop()
         needsReschedule = false
         item.baseFrame = frame
@@ -132,7 +142,6 @@ final class SegmentPlayer {
         node.scheduleBuffer(tail, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async { self?.segmentFinished(token: myToken) }
         }
-        audio.ensureRunning()
         node.play()
         setPlaying(true)
         if !item.started {
@@ -150,7 +159,7 @@ final class SegmentPlayer {
 
     private func stopCurrent() {
         token += 1
-        audio.playerNode.stop()
+        if audio.playerNode.engine != nil { audio.playerNode.stop() }
         current = nil
         needsReschedule = false
         setPlaying(false)
@@ -158,7 +167,8 @@ final class SegmentPlayer {
 
     private func position(of item: Item) -> AVAudioFramePosition {
         let node = audio.playerNode
-        guard playing, let renderTime = node.lastRenderTime, let playerTime = node.playerTime(forNodeTime: renderTime) else {
+        guard playing, node.engine != nil, audio.engine.isRunning,
+              let renderTime = node.lastRenderTime, let playerTime = node.playerTime(forNodeTime: renderTime) else {
             return item.lastFrame
         }
         return min(item.baseFrame + max(0, playerTime.sampleTime), AVAudioFramePosition(item.buffer.frameLength))
@@ -215,7 +225,7 @@ final class SegmentPlayer {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
         defer { try? FileManager.default.removeItem(at: url) }
         do {
-            try data.write(to: url)
+            try data.write(to: url, options: .noFileProtection)
             let file = try AVAudioFile(forReading: url)
             guard let raw = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else { return nil }
             try file.read(into: raw)

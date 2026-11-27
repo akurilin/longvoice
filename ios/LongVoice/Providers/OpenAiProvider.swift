@@ -23,6 +23,7 @@ final class OpenAiLlm {
         self.webSearchContextSize = webSearchContextSize
 
         let cfg = URLSessionConfiguration.default
+        cfg.waitsForConnectivity = true
         cfg.timeoutIntervalForRequest = idleTimeoutMs > 0 ? TimeInterval(idleTimeoutMs) / 1_000.0 : 600
         cfg.timeoutIntervalForResource = 24 * 60 * 60
         self.session = URLSession(configuration: cfg)

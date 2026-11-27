@@ -23,6 +23,7 @@ final class LocalSession {
     var onPlaybackReset: (_ epoch: Int, _ paused: Bool) -> Void = { _, _ in }
     var onPlaybackPause: (_ epoch: Int) -> Void = { _ in }
     var onPlaybackResume: (_ epoch: Int, _ fromSegmentStart: Bool) -> Void = { _, _ in }
+    var onPlaybackStopped: () -> Void = {}
     var onEnqueueSegment: (SegmentHeader, Data) -> Void = { _, _ in }
     var onSettings: (SessionSettings) -> Void = { _ in }
     var onError: (ErrorInfo) -> Void = { _ in }
@@ -47,6 +48,7 @@ final class LocalSession {
     private var activity: SessionActivity?
     private var stt: SttStream?
     private var sttOpeningTask: Task<Void, Error>?
+    private var sttReconnectTask: Task<Void, Never>?
     private var finals: [String] = []
     private var interruptTimer: Timer?
     private var utteranceSeq = 0
@@ -106,8 +108,18 @@ final class LocalSession {
     }
 
     func ensureSttConnected() {
-        guard ctx.micActive, !destroyed, stt == nil, sttOpeningTask == nil else { return }
+        guard ctx.micActive, !destroyed, stt == nil, sttOpeningTask == nil, sttReconnectTask == nil else { return }
         Task { await startListening() }
+    }
+
+    /// Called when network connectivity returns (e.g. Wi-Fi ↔ cellular handoff while screen is locked).
+    func onNetworkRestored() {
+        guard ctx.micActive, !destroyed else { return }
+        if ctx.state == .error, case .stt = pendingRetry {
+            Task { await retry() }
+            return
+        }
+        ensureSttConnected()
     }
 
     func endSession() {
@@ -165,6 +177,7 @@ final class LocalSession {
             dispatch(.stop)
         }
         sendState()
+        onPlaybackStopped()
     }
 
     func playFrom(messageId: String, wordIndex: Int?) {
@@ -354,6 +367,8 @@ final class LocalSession {
     }
 
     private func closeStt() {
+        sttReconnectTask?.cancel()
+        sttReconnectTask = nil
         sttOpeningTask?.cancel()
         sttOpeningTask = nil
         stt?.close()
@@ -364,11 +379,27 @@ final class LocalSession {
         stt = nil
         guard ctx.micActive, !destroyed else { return }
         sessionLog.error("stt_error: \(err.localizedDescription, privacy: .public)")
-        do {
-            try await openStt() // one automatic reconnect
-        } catch {
-            if destroyed || !ctx.micActive { return }
-            fail(
+        // Retry with short backoff so Wi-Fi/cellular handoffs while locked recover automatically.
+        sttReconnectTask?.cancel()
+        sttReconnectTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.sttReconnectTask = nil }
+            let delaysMs: [UInt64] = [500, 1_500, 3_000, 5_000]
+            for delay in delaysMs {
+                guard self.ctx.micActive, !self.destroyed, !Task.isCancelled else { return }
+                do {
+                    try await Task.sleep(for: .milliseconds(delay))
+                    guard self.ctx.micActive, !self.destroyed, !Task.isCancelled else { return }
+                    try await self.openStt()
+                    sessionLog.info("stt_reconnected")
+                    return
+                } catch {
+                    if Task.isCancelled || self.destroyed || !self.ctx.micActive { return }
+                    sessionLog.error("stt_reconnect_attempt_failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            guard self.ctx.micActive, !self.destroyed, !Task.isCancelled else { return }
+            self.fail(
                 ErrorInfo(code: "stt_failed", message: "Speech recognition connection lost.", retryable: true),
                 retry: .stt
             )

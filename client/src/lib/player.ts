@@ -60,7 +60,9 @@ export class AudioPlayer {
   constructor(private readonly cb: PlayerCallbacks) {
     this.el = new Audio();
     this.el.preload = "auto";
-    (this.el as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
+    const pitchEl = this.el as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean };
+    pitchEl.preservesPitch = true;
+    pitchEl.webkitPreservesPitch = true;
     this.el.addEventListener("ended", () => this.onEnded());
     this.el.addEventListener("timeupdate", () => this.onTimeUpdate());
     this.el.addEventListener("error", () => this.onError("Audio could not be decoded"));

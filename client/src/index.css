@@ -35,6 +35,17 @@ button {
   touch-action: manipulation;
 }
 
+button:not(:disabled),
+select:not(:disabled),
+label:has(input[type="checkbox"]:not(:disabled)),
+input[type="checkbox"]:not(:disabled) {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
 :focus-visible {
   outline: 2px solid var(--color-amber);
   outline-offset: 2px;

@@ -3,10 +3,8 @@ import { controller } from "../controller";
 import { useApp } from "../store";
 import { Icon } from "./Icon";
 
-/** Wipe the conversation and start over; asks first because nothing is saved yet. */
-function confirmAndReset() {
-  if (window.confirm("Start a new session? This conversation will be cleared.")) controller.resetSession();
-}
+/** Wipe the conversation and start over right away. */
+const startNewSession = () => controller.resetSession();
 
 // Quiet text-and-icon pill: brightens and gains a background on hover, squishes on press.
 const GHOST_PILL =
@@ -27,7 +25,7 @@ export function Composer() {
     return (
       <div className="flex justify-center gap-2 px-4 pb-2">
         {canReset && (
-          <button type="button" onClick={confirmAndReset} className={GHOST_PILL}>
+          <button type="button" onClick={startNewSession} className={GHOST_PILL}>
             {/* The arrow winds backwards on hover, hinting "start over". */}
             <Icon name="reset" className="h-4 w-4 transition-transform duration-500 ease-out group-hover:-rotate-180" /> New session
           </button>
@@ -53,7 +51,7 @@ export function Composer() {
       {canReset && (
         <button
           type="button"
-          onClick={confirmAndReset}
+          onClick={startNewSession}
           aria-label="New session"
           title="New session"
           className={`${ROUND_ICON} border border-line bg-ink-2 text-muted hover:border-cream/30 hover:bg-ink-3 hover:text-cream`}

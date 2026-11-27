@@ -17,7 +17,7 @@ Voice assistants keep it to two sentences. Chatbots give great long answers, but
 **Good fit if** you learn by listening, you like going deep on a topic, and you're happy to run it yourself with your own API keys.
 
 **Not a fit (yet) if** you want:
-- a phone app that keeps working with the screen locked
+- an App Store app: the iPhone app is built from source and talks to a server on your computer
 - logins or multiple users
 - something free: you pay OpenAI, AssemblyAI and ElevenLabs for what you use
 
@@ -49,11 +49,27 @@ Open http://localhost:5173. Mock mode uses fake answers, so no keys or costs. Ty
 
 Headphones work best, so it doesn't hear itself talking.
 
+## On your iPhone
+
+There's a native iPhone app in [ios/](ios). It's voice-only, keeps playing and listening with the screen locked, and works with the lock-screen and headphone controls. It uses your computer's server, so your keys stay in `.env`. You need a Mac with Xcode.
+
+1. Sign in under **Xcode > Settings > Accounts**, connect the iPhone, tap **Trust**, and turn on **Settings > Privacy & Security > Developer Mode**.
+2. Add your phone and team IDs to `.env` (see `.env.example`).
+3. Start the server, then install the app (the phone must be on the same Wi-Fi):
+   ```bash
+   ./project.py web
+   ```
+   ```bash
+   ./project.py ios-device
+   ```
+
+To try it in the Simulator instead: `./project.py ios-sim`.
+
 ## Good to know
 
 - 🔒 **Privacy:** your voice goes to AssemblyAI, the conversation to OpenAI, and the answers to ElevenLabs. Nothing is saved to disk.
 - 🚪 **No login:** anyone who can reach the app can spend your credits. Keep it on your own machine or behind access control.
-- 🧪 **Early days:** tested on desktop Chrome. Phones and Safari aren't tested yet.
+- 🧪 **Early days:** the web app is tested on desktop Chrome; the iPhone app in the Simulator. Phones and Safari aren't tested yet.
 
 ## Want the details?
 

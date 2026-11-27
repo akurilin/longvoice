@@ -26,7 +26,7 @@ const REASONING_EFFORTS: ReasoningEffortSetting[] = ["default", "none", "low", "
 export interface AppOptions {
   config: AppConfig;
   providers: Providers;
-  /** Directory with the built client (production). */
+  /** Directory with the built web app (production). */
   staticDir?: string;
 }
 

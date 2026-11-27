@@ -6,11 +6,11 @@ import { fileURLToPath } from "node:url";
 const serverPort = Number(process.env.PORT ?? 8787);
 
 export default defineConfig({
-  root: "client",
+  root: "web",
   publicDir: "public",
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@shared": fileURLToPath(new URL("./shared", import.meta.url)) } },
-  build: { outDir: "../dist/client", emptyOutDir: true },
+  build: { outDir: "../dist/web", emptyOutDir: true },
   server: {
     port: 5173,
     host: true,

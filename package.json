@@ -8,9 +8,9 @@
     "node": ">=20.11"
   },
   "scripts": {
-    "dev": "concurrently -k -n server,client -c blue,magenta \"npm:dev:server\" \"npm:dev:client\"",
+    "dev": "concurrently -k -n server,web -c blue,magenta \"npm:dev:server\" \"npm:dev:web\"",
     "dev:server": "tsx watch --env-file-if-exists=.env server/index.ts",
-    "dev:client": "vite",
+    "dev:web": "vite",
     "build": "vite build",
     "start": "NODE_ENV=production tsx --env-file-if-exists=.env server/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",

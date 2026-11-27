@@ -6,6 +6,12 @@
 - **Manual, in a browser:** only a desktop Chromium-based preview pane, using `MOCK_PROVIDERS=true`, typed input and a 375 px viewport. Checked there: full turn with progressive transcript, pause/resume holding position, typed follow-up suspending the original answer and Continue resuming it, Stop, settings, transcript-hidden layout, no horizontal scrolling at 375 px, the microphone-denied error, the connection-lost banner, and transcript restoration after a server restart.
 - **Not yet tested:** real provider APIs (no keys were available), live microphone capture and voice interruptions, desktop Safari, iOS Safari, Android Chrome, Bluetooth/wired headphones, built-in speakers, and lock-screen behaviour. Use [TESTING.md](TESTING.md) for the device checklist and record real end-to-end latency there (the server logs a `latency` event per answer, and Settings shows the last one).
 
+## iPhone app
+
+- **Tested only in the Simulator** with mock providers (questions sent from an early text field, since removed; playback, tap-to-play, follow-along scrolling, reconnect and session restore). Mic capture, echo cancellation, Bluetooth and the lock screen still need a real device.
+- **Needs your server.** The app is a client of `./project.py web` on your computer, reached over the local network at an address baked in at build time. Rebuild with `./project.py ios-device` if your computer's IP changes.
+- **Voice only.** There is no text entry; if the mic is unavailable, the app can still replay earlier answers.
+
 ## Mobile browsers
 
 - **Locked screen / background:** no mobile browser guarantees microphone capture or continuous playback while the phone is locked or the tab is in the background. iOS Safari typically suspends both; Android Chrome may keep playing audio but stops or throttles capture. The app keeps the screen awake with the Wake Lock API where supported (iOS 16.4+, Android Chrome) and recovers when the page becomes visible again (resumes the audio context, re-acquires the microphone, reconnects). **Full lock-screen support is not claimed.**

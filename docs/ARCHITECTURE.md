@@ -4,11 +4,11 @@ A visual tour of how Long Voice works. For setup, configuration and deployment s
 
 ## The big picture
 
-The browser only captures audio and plays it back. Everything else happens on the server: one `Session` per conversation drives speech recognition, the model and the voice, and remembers exactly what the listener has heard. API keys never leave the server.
+The apps (the web page and the native iPhone app) only capture audio and play it back. Everything else happens on the server: one `Session` per conversation drives speech recognition, the model and the voice, and remembers exactly what the listener has heard. API keys never leave the server. Both apps speak the same WebSocket protocol ([protocol.ts](../shared/protocol.ts), mirrored in [Protocol.swift](../ios/LongVoice/Model/Protocol.swift)).
 
 ```mermaid
 flowchart TB
-    subgraph Browser
+    subgraph Browser["Web app (browser) or iPhone app (SwiftUI)"]
         direction LR
         mic["🎙️ Mic<br/>16 kHz audio frames"]
         ui["📜 Transcript & controls"]
@@ -151,4 +151,17 @@ Three rules keep it efficient and glitch-free:
 | Provider adapters | [providers/](../server/providers) (interfaces in [types.ts](../server/providers/types.ts), plus mocks) |
 | HTTP + WebSocket server | [app.ts](../server/app.ts) |
 | Wire protocol | [protocol.ts](../shared/protocol.ts) |
-| Browser glue, player, mic | [controller.ts](../client/src/controller.ts), [lib/](../client/src/lib) |
+| Browser glue, player, mic | [controller.ts](../web/src/controller.ts), [lib/](../web/src/lib) |
+| iPhone app: state + glue, audio engine, player, socket | [AppModel.swift](../ios/LongVoice/Model/AppModel.swift), [Audio/](../ios/LongVoice/Audio), [Socket.swift](../ios/LongVoice/Net/Socket.swift) |
+
+## The iPhone app's audio
+
+The web app plays clips through an `<audio>` element. The iPhone app plays them through the same `AVAudioEngine` that records the mic, so iOS's echo cancellation subtracts the answer from what the mic hears and the assistant doesn't interrupt itself on the speaker. Ducking is a real volume change, and with the `audio` background mode it keeps going with the screen locked.
+
+```mermaid
+flowchart LR
+    mic["🎙️ Mic"] --> vp["inputNode<br/>(voice processing = echo cancellation)"] --> chunk["16 kHz PCM16<br/>50 ms chunks"] --> ws["WebSocket"]
+    ws --> dec["mp3 → PCM"] --> pn["playerNode"] --> tp["timePitch<br/>(speed, pitch kept)"] --> out["🔊 Speaker / headphones"]
+```
+
+Going live or ending live rebuilds the engine. A playback-only engine never opens the mic (no orange dot) and uses the higher-quality `.playback` audio session; going live switches to `.playAndRecord` with voice processing. The player saves its position across the rebuild and carries on from the same frame.

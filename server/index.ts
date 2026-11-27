@@ -16,7 +16,7 @@ try {
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
-const staticDir = join(here, "..", "dist", "client");
+const staticDir = join(here, "..", "dist", "web");
 const app = createApp({ config, providers, staticDir: existsSync(staticDir) ? staticDir : undefined });
 
 app.server.listen(config.port, () => {
@@ -24,7 +24,7 @@ app.server.listen(config.port, () => {
     `Long Voice server on http://localhost:${config.port} ` +
       `(providers: stt=${providers.stt.name}, llm=${providers.llm.name}, tts=${providers.tts.name}${config.mock ? ", MOCK MODE" : ""})`,
   );
-  if (!existsSync(staticDir)) console.log("No built client found; use `npm run dev` and open http://localhost:5173");
+  if (!existsSync(staticDir)) console.log("No built web app found; use `npm run dev` and open http://localhost:5173");
 });
 
 const shutdown = () => {

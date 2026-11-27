@@ -16,5 +16,5 @@
     "noEmit": true,
     "paths": { "@shared/*": ["./shared/*"] }
   },
-  "include": ["server", "client/src", "shared", "tests", "vite.config.ts"]
+  "include": ["server", "web/src", "shared", "tests", "vite.config.ts"]
 }

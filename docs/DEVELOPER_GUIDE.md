@@ -13,6 +13,10 @@ Everything goes through `project.py`, which installs npm dependencies on first r
 | `./project.py stop` | Stop all running web instances of this project |
 | `./project.py test` | Mocked unit + integration tests |
 | `./project.py test-live` | Paid end-to-end smoke test against the real providers |
+| `./project.py ios-sim [--simulator NAME]` | Build the iPhone app and run it in a simulator (connects to `localhost:5173`) |
+| `./project.py ios-device [DEVICE_ID TEAM_ID]` | Build, sign, install and launch it on a connected iPhone |
+
+`ios-device` reads `LONGVOICE_DEVICE_ID` and `LONGVOICE_TEAM_ID` from `.env`. The app has no text entry, so the server address is baked into the build: this Mac's LAN address on port 5173, or `LONGVOICE_SERVER_ADDRESS` if set. Plain `ws://` to the LAN is allowed by `NSAllowsLocalNetworking`; anything else needs HTTPS. In the Simulator you can point at another port with `xcrun simctl spawn booted defaults write dev.longvoice.LongVoice longvoice.serverAddress http://localhost:5174`.
 
 In development the Vite dev server (port 5173) proxies `/ws` to the backend. The launcher gives the backend the first free port from 8787 up, so it won't collide with other local apps (`--port` picks one explicitly). Microphone access requires a secure context: `localhost` works; for testing on a phone over your LAN you need HTTPS (see Deployment).
 
@@ -58,9 +62,9 @@ Key design points:
 | `npm run dev` | Backend (tsx watch, port 8787) + Vite dev server (port 5173) |
 | `npm test` | Unit + integration tests (Vitest, mocked provider streams) |
 | `npm run test:live` | End-to-end smoke test against the real providers (costs a few cents) |
-| `npm run typecheck` | TypeScript check for client, server, shared and tests |
-| `npm run build` | Build the client into `dist/client` |
-| `npm start` | Production server: serves `dist/client` and the WebSocket on `PORT` |
+| `npm run typecheck` | TypeScript check for web, server, shared and tests |
+| `npm run build` | Build the client into `dist/web` |
+| `npm start` | Production server: serves `dist/web` and the WebSocket on `PORT` |
 
 ## Configuration
 
@@ -129,16 +133,23 @@ Browser behaviour has been checked only in a desktop Chromium-based preview with
 ## Project layout
 
 ```
-client/              React app (Vite root)
+web/                 React app (Vite root)
   public/pcm-worklet.js   mic downsampling AudioWorklet
   src/controller.ts       glue: socket ↔ player ↔ mic ↔ store
   src/lib/                player, mic + local VAD, socket, wake lock
   src/components/         status orb, transcript, controls, settings
+ios/                 native iPhone app (SwiftUI, no third-party dependencies)
+  LongVoice.xcodeproj    synchronized folder groups: new files in LongVoice/ are picked up automatically
+  Config/Info.plist      background audio, local-network ATS, baked-in server address
+  LongVoice/Model/       Protocol.swift (mirror of shared/protocol.ts), AppModel (state + glue), TextLayout
+  LongVoice/Audio/       AudioEngine (session + engine), SegmentPlayer, Mic (PCM chunker, local VAD)
+  LongVoice/Net/         Socket (URLSessionWebSocketTask with reconnect)
+  LongVoice/Views/       status orb, transcript (tappable sentences), controls, settings
 server/
   app.ts               HTTP + WebSocket server, session registry, limits
   conversation/        state machine, session orchestrator, segmenter, intents, prompts
   providers/           STT / LLM / TTS adapters (+ mocks) behind interfaces in types.ts
-shared/protocol.ts     wire protocol and spec data types
+shared/protocol.ts     wire protocol and spec data types (keep ios/LongVoice/Model/Protocol.swift in sync)
 tests/                 Vitest unit + integration tests
 docs/                  implementation notes, limitations, device test checklist
 ```

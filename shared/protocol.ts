@@ -150,6 +150,8 @@ export type ClientMessage =
   | { type: "resume" }
   | { type: "stop" }
   | { type: "retry" }
+  /** Discard the conversation and start a fresh session on this connection (settings are kept). */
+  | { type: "reset_session" }
   | { type: "update_settings"; settings: Partial<SessionSettings> }
   | ({ type: "playback" } & PlaybackReport)
   | { type: "client_error"; code: "mic_denied" | "mic_lost" | "playback_blocked"; message: string };

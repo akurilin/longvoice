@@ -80,6 +80,41 @@ describe("WebSocket server", () => {
     expect(s.session.messages.map((m) => m.text)).toEqual(["Earlier question", "Earlier answer."]);
   });
 
+  it("reset_session replaces the conversation with a fresh session and keeps settings", async () => {
+    const { port } = await start();
+    const c = connect(port);
+    await c.opened;
+    c.send({ type: "hello", settings: { depth: "brief" } });
+    await waitFor(() => c.json.some((m) => m.type === "session"));
+    const first = c.json.find((m) => m.type === "session") as Extract<ServerMessage, { type: "session" }>;
+
+    c.send({ type: "text_input", text: "How do tides work?" });
+    await waitFor(() => c.json.some((m) => m.type === "message" && m.message.role === "assistant"), 4000, "assistant answer");
+
+    c.json.length = 0;
+    c.send({ type: "reset_session" });
+    await waitFor(() => c.json.some((m) => m.type === "session"), 2000, "fresh session");
+    const fresh = c.json.find((m) => m.type === "session") as Extract<ServerMessage, { type: "session" }>;
+    expect(fresh.session.id).not.toBe(first.session.id);
+    expect(fresh.session.messages).toEqual([]);
+    expect(fresh.session.settings.depth).toBe("brief");
+    expect(fresh.restored).toBe(false);
+
+    // The old conversation is gone for good: reconnecting with its id starts another new session.
+    const again = connect(port);
+    await again.opened;
+    again.send({ type: "hello", sessionId: first.session.id });
+    await waitFor(() => again.json.some((m) => m.type === "session"));
+    const reattach = again.json.find((m) => m.type === "session") as Extract<ServerMessage, { type: "session" }>;
+    expect(reattach.session.id).not.toBe(first.session.id);
+    expect(reattach.session.messages).toEqual([]);
+    again.ws.close();
+
+    // The fresh session works normally.
+    c.send({ type: "text_input", text: "Why is the sky blue?" });
+    await waitFor(() => c.json.some((m) => m.type === "message" && m.message.role === "assistant"), 4000, "answer after reset");
+  });
+
   it("rejects malformed messages without crashing", async () => {
     const { port } = await start();
     const c = connect(port);

@@ -39,6 +39,8 @@ class Controller {
   private wakeLock = new ScreenWakeLock();
   private unduckTimer?: number;
   private noticeTimer?: number;
+  /** Set by resetSession until the replacement session arrives. */
+  private resetPending = false;
 
   constructor() {
     this.player = new AudioPlayer({
@@ -142,6 +144,24 @@ class Controller {
     this.send({ type: "stop" });
   }
 
+  /**
+   * Start over with a clean slate: silence playback, wipe the local transcript
+   * and ask the server for a brand-new session (settings carry over).
+   * The stored session id is dropped too, so if the socket happens to be down
+   * the reconnect creates a fresh session instead of reattaching the old one.
+   */
+  resetSession(): void {
+    this.player.reset(0, true);
+    this.resetPending = true;
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+      /* private mode etc. */
+    }
+    useApp.setState({ messages: [], partial: "", activity: null, error: null, notice: null, metrics: [], hasSuspended: false, playbackBlocked: false });
+    this.send({ type: "reset_session" });
+  }
+
   retry(): void {
     const err = useApp.getState().error;
     if (!err) return;
@@ -237,6 +257,11 @@ class Controller {
         });
         this.player.setRate(m.session.settings.playbackSpeed);
         if (m.restored) this.showNotice("Reconnected to a new server session; your transcript was restored.");
+        if (this.resetPending) {
+          this.resetPending = false;
+          // The old session's speech recognition died with it; keep listening if the user was live.
+          if (useApp.getState().micOn) this.send({ type: "start_listening" });
+        }
         break;
       }
       case "state":

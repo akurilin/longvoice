@@ -171,6 +171,10 @@ export function createApp({ config, providers, staticDir }: AppOptions): App {
         return;
       }
       if (!session) return;
+      if (msg.type === "reset_session") {
+        session = resetSession(session, transport, ws);
+        return;
+      }
       session.handleMessage(msg).catch((err) => log(session!.id, "handler_error", { message: String(err?.message ?? err) }));
     });
 
@@ -211,6 +215,23 @@ export function createApp({ config, providers, staticDir }: AppOptions): App {
       : [];
     session.attach(transport, { ...hello, receivedSegmentIds }, { restored });
     return session;
+  }
+
+  /**
+   * "Reset session": throw the current conversation away (cancelling any answer
+   * in progress and closing speech recognition) and attach a brand-new Session
+   * to the same connection, carrying over only the user's settings.
+   * Sessions are not persisted yet; if they ever are, archive `old` here.
+   */
+  function resetSession(old: Session, transport: Transport, ws: WebSocket): Session | undefined {
+    const { settings } = old.snapshot();
+    old.detach(transport);
+    old.destroy();
+    sessions.delete(old.id);
+    clearTimeout(expiryTimers.get(old.id));
+    expiryTimers.delete(old.id);
+    log(old.id, "session_reset", {});
+    return attachSession({ type: "hello", settings }, transport, ws);
   }
 
   function scheduleExpiry(session: Session) {

@@ -3,15 +3,27 @@ import { controller } from "../controller";
 import { useApp } from "../store";
 import { Icon } from "./Icon";
 
-/** Optional typed input (for noisy places, or when the microphone is unavailable). */
+/** Wipe the conversation and start over; asks first because nothing is saved yet. */
+function confirmAndReset() {
+  if (window.confirm("Start a new session? This conversation will be cleared.")) controller.resetSession();
+}
+
+/** Optional typed input (for noisy places, or when the microphone is unavailable), plus "New session". */
 export function Composer() {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const max = useApp((s) => s.config?.limits.maxTextInputChars ?? 2000);
+  // Only offer a reset when there is something to clear.
+  const canReset = useApp((s) => s.messages.length > 0);
 
   if (!open) {
     return (
-      <div className="flex justify-center px-4 pb-2">
+      <div className="flex justify-center gap-2 px-4 pb-2">
+        {canReset && (
+          <button type="button" onClick={confirmAndReset} className="inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-xs text-faint">
+            <Icon name="reset" className="h-4 w-4" /> New session
+          </button>
+        )}
         <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-xs text-faint">
           <Icon name="keyboard" className="h-4 w-4" /> Type instead
         </button>
@@ -30,6 +42,17 @@ export function Composer() {
         submit();
       }}
     >
+      {canReset && (
+        <button
+          type="button"
+          onClick={confirmAndReset}
+          aria-label="New session"
+          title="New session"
+          className="grid h-12 w-12 shrink-0 place-items-center rounded-full border border-line bg-ink-2 text-muted"
+        >
+          <Icon name="reset" className="h-5 w-5" />
+        </button>
+      )}
       <label className="sr-only" htmlFor="composer">
         Type a question
       </label>

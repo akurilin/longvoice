@@ -228,6 +228,8 @@ export class Session {
         return this.onClientError(msg.code, msg.message);
       case "hello":
         return; // handled by the server on connect
+      case "reset_session":
+        return; // handled by the server: it replaces this whole Session
     }
   }
 

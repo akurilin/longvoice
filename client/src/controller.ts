@@ -145,6 +145,17 @@ class Controller {
   }
 
   /**
+   * Read an answer aloud from a tapped sentence (`wordIndex` = its first word,
+   * counted over the displayed text), or with no index, from where the user
+   * stopped hearing it. Runs in the tap handler, so it also unlocks audio on iOS.
+   */
+  playFrom(messageId: string, wordIndex?: number): void {
+    useApp.setState({ playbackBlocked: false });
+    this.player.unlock();
+    this.send({ type: "play_from", messageId, ...(wordIndex === undefined ? {} : { wordIndex }) });
+  }
+
+  /**
    * Start over with a clean slate: silence playback, wipe the local transcript
    * and ask the server for a brand-new session (settings carry over).
    * The stored session id is dropped too, so if the socket happens to be down
@@ -158,7 +169,17 @@ class Controller {
     } catch {
       /* private mode etc. */
     }
-    useApp.setState({ messages: [], partial: "", activity: null, error: null, notice: null, metrics: [], hasSuspended: false, playbackBlocked: false });
+    useApp.setState({
+      messages: [],
+      partial: "",
+      activity: null,
+      error: null,
+      notice: null,
+      metrics: [],
+      hasSuspended: false,
+      playbackBlocked: false,
+      lastPlayingId: null,
+    });
     this.send({ type: "reset_session" });
   }
 
@@ -254,6 +275,9 @@ class Controller {
           activity: m.session.activity ?? null,
           hasSuspended: m.session.hasSuspended,
           ...(keepLocal ? { messages: m.session.messages } : {}),
+          // After a reload, assume the latest answer is the one that was last playing (for Resume).
+          lastPlayingId:
+            useApp.getState().lastPlayingId ?? [...m.session.messages].reverse().find((x) => x.role === "assistant")?.id ?? null,
         });
         this.player.setRate(m.session.settings.playbackSpeed);
         if (m.restored) this.showNotice("Reconnected to a new server session; your transcript was restored.");

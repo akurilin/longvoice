@@ -13,6 +13,11 @@ function normalizeSourceUrl(raw: string): string | null {
   }
 }
 
+/** Word count, the shared unit for mapping transcript positions to spoken sentences. */
+export function countWords(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
 /**
  * Internal segment record. Tracks the four distinct stages the spec requires:
  * text generated (segment exists) → text sent to TTS (synthesizing) → audio
@@ -169,6 +174,37 @@ export class ResponseRun {
       if (s.status !== "played" && fromSegmentStart) s.playedOffsetMs = 0;
     }
     if (seg && !fromSegmentStart && this.resumeFrom) seg.playedOffsetMs = this.resumeFrom.offsetMs;
+  }
+
+  /**
+   * Make playback start at the sentence containing word `wordIndex` (counted
+   * across the whole answer, the same way the transcript counts words).
+   * Earlier sentences count as heard; that sentence and later ones play again,
+   * reusing audio that's already synthesized. Past the end → the last sentence.
+   * Callers abort any in-flight synthesis first.
+   */
+  seekToWord(wordIndex: number): void {
+    if (this.segments.length === 0) return;
+    let target = this.segments.length - 1;
+    let words = 0;
+    for (const s of this.segments) {
+      words += countWords(s.text);
+      if (wordIndex < words) {
+        target = s.index;
+        break;
+      }
+    }
+    this.resumeFrom = undefined;
+    for (const s of this.segments) {
+      s.sentEpoch = undefined;
+      if (s.index < target) {
+        s.status = "played";
+        s.playedOffsetMs = s.durationMs ?? 0;
+      } else {
+        s.status = s.audio ? "ready" : "queued";
+        s.playedOffsetMs = 0;
+      }
+    }
   }
 
   toState(): ResponseState {

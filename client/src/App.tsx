@@ -8,7 +8,7 @@ import { SettingsSheet } from "./components/SettingsSheet";
 import { STATE_LABELS, StatusOrb } from "./components/StatusOrb";
 import { Transcript } from "./components/Transcript";
 import { controller } from "./controller";
-import { useApp } from "./store";
+import { resumableStoppedAnswer, useApp } from "./store";
 
 function formatSpeed(speed: PlaybackSpeed): string {
   return Number.isInteger(speed) ? `${speed}.0×` : `${speed}×`;
@@ -154,11 +154,14 @@ function SpeedControl() {
 function subtitle(s: ReturnType<typeof useApp.getState>, searching: boolean): string {
   if (s.connection === "connecting") return "Connecting…";
   if (searching) return "Checking current sources.";
+  const stopped = resumableStoppedAnswer(s) && !s.hasSuspended;
   switch (s.state) {
     case "idle":
       if (s.hasSuspended) return "An earlier answer is on hold — tap Continue to resume it.";
+      if (stopped) return "Tap Resume, or tap any sentence to hear it from there.";
       return s.micOn ? "" : "Tap Go live, then speak naturally.";
     case "listening":
+      if (stopped) return "Ask a question, or tap Resume to hear the rest.";
       return s.hasSuspended ? "An earlier answer is on hold — say “continue” to resume it." : "Ask a question. Take your time.";
     case "processing":
       return "Working through your question.";

@@ -1,5 +1,6 @@
 import type { ConversationMessage } from "@shared/protocol";
 import { useEffect, useRef, type RefObject } from "react";
+import { controller } from "../controller";
 import { useApp } from "../store";
 
 const STATUS_TAG: Partial<Record<ConversationMessage["status"], string>> = {
@@ -24,35 +25,90 @@ function sourceLabel(url: string, title?: string): string {
   }
 }
 
+const countWords = (text: string) => text.split(/\s+/).filter(Boolean).length;
+
+/**
+ * Split text into sentences and the whitespace between them, keeping every
+ * character so the paragraph layout survives. Each sentence records the index
+ * of its first word, which is how the server finds the matching spoken segment.
+ *   "Hi there. Bye." → [{"Hi there.", 0}, {" ", -}, {"Bye.", 2}]
+ */
+function splitSentences(text: string): { text: string; startWord: number; isGap: boolean }[] {
+  const out: { text: string; startWord: number; isGap: boolean }[] = [];
+  let words = 0;
+  for (const piece of text.split(/(?<=[.!?…]["”’)\]]*)(\s+)/)) {
+    if (!piece) continue;
+    const isGap = !piece.trim();
+    out.push({ text: piece, startWord: words, isGap });
+    if (!isGap) words += countWords(piece);
+  }
+  return out;
+}
+
 function AssistantText({ m, cursorRef }: { m: ConversationMessage; cursorRef?: RefObject<HTMLSpanElement | null> }) {
   const displayText = cleanDisplayText(m.text);
-  const heard = m.status === "complete" ? displayText : m.heardText ?? "";
-  // Show the heard portion at full strength and the not-yet-heard rest dimmed.
-  let heardPart = "";
-  let rest = displayText;
-  if (heard) {
-    // Heard text is the speech-cleaned version of the same words; align by word count.
-    const words = heard.split(/\s+/).filter(Boolean).length;
-    const parts = displayText.split(/(\s+)/);
-    let count = 0;
-    let i = 0;
-    for (; i < parts.length && count < words; i++) if (parts[i].trim()) count++;
-    heardPart = parts.slice(0, i).join("");
-    rest = parts.slice(i).join("");
-  }
+  const cursor = cursorRef ? <span ref={cursorRef} className="inline-block h-0 w-0 align-baseline" aria-hidden="true" /> : null;
   if (!displayText) {
     return (
       <>
-        {cursorRef && <span ref={cursorRef} className="inline-block h-0 w-0 align-baseline" aria-hidden="true" />}
+        {cursor}
         <span className="text-faint italic">…</span>
       </>
     );
   }
+  // Heard words show at full strength, the rest dimmed. Heard text is the speech-cleaned
+  // version of the same words, so the two are aligned by word count.
+  const heardWords = m.status === "complete" ? Infinity : countWords(m.heardText ?? "");
+  const dim = m.status === "complete" ? "" : "text-faint";
+
+  const playFrom = (startWord: number) => {
+    // Don't hijack a drag that selects text to copy.
+    if (window.getSelection()?.toString()) return;
+    controller.playFrom(m.id, startWord);
+  };
+
   return (
     <>
-      <span>{heardPart}</span>
-      {cursorRef && <span ref={cursorRef} className="inline-block h-0 w-0 align-baseline" aria-hidden="true" />}
-      <span className={m.status === "complete" ? "" : "text-faint"}>{rest}</span>
+      {splitSentences(displayText).map((s, i) => {
+        if (s.isGap) return <span key={i} className={s.startWord >= heardWords ? dim : ""}>{s.text}</span>;
+        const endWord = s.startWord + countWords(s.text);
+        let body;
+        if (heardWords >= endWord) {
+          body = s.text;
+        } else if (heardWords <= s.startWord) {
+          body = (
+            <>
+              {heardWords === s.startWord && cursor}
+              <span className={dim}>{s.text}</span>
+            </>
+          );
+        } else {
+          // The heard boundary falls inside this sentence.
+          const parts = s.text.split(/(\s+)/);
+          let count = 0;
+          let cut = 0;
+          for (; cut < parts.length && count < heardWords - s.startWord; cut++) if (parts[cut].trim()) count++;
+          body = (
+            <>
+              {parts.slice(0, cut).join("")}
+              {cursor}
+              <span className={dim}>{parts.slice(cut).join("")}</span>
+            </>
+          );
+        }
+        return (
+          // Tap a sentence to hear the answer from there.
+          <span
+            key={i}
+            onClick={() => playFrom(s.startWord)}
+            title="Play from here"
+            className="-mx-0.5 cursor-pointer rounded px-0.5 transition-colors duration-150 hover:bg-amber/10 hover:text-cream [&:hover_*]:text-cream"
+          >
+            {body}
+          </span>
+        );
+      })}
+      {heardWords >= countWords(displayText) && heardWords !== Infinity && cursor}
     </>
   );
 }

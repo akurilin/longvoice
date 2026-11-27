@@ -25,6 +25,8 @@ export interface AppState {
   metrics: TurnMetrics[];
   playbackBlocked: boolean;
   settingsOpen: boolean;
+  /** The answer that was most recently playing (a replayed older answer counts too). */
+  lastPlayingId: string | null;
 }
 
 export const useApp = create<AppState>(() => ({
@@ -42,16 +44,30 @@ export const useApp = create<AppState>(() => ({
   metrics: [],
   playbackBlocked: false,
   settingsOpen: false,
+  lastPlayingId: null,
 }));
 
 export function upsertMessage(m: ConversationMessage) {
   useApp.setState((s) => {
+    const playing = m.role === "assistant" && m.status === "streaming" ? { lastPlayingId: m.id } : {};
     const i = s.messages.findIndex((x) => x.id === m.id);
-    if (i === -1) return { messages: [...s.messages, m] };
+    if (i === -1) return { messages: [...s.messages, m], ...playing };
     const messages = s.messages.slice();
     messages[i] = m;
-    return { messages };
+    return { messages, ...playing };
   });
+}
+
+/**
+ * Id of the answer that was playing most recently, if it was then stopped (or cut off)
+ * before the user heard all of it, so the UI can offer to resume it.
+ * Returns a string, so it's a stable store selector.
+ */
+export function resumableStoppedAnswer(s: AppState): string | null {
+  const m = s.messages.find((x) => x.id === s.lastPlayingId);
+  if (!m || (m.status !== "interrupted" && m.status !== "failed")) return null;
+  const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
+  return words(m.heardText ?? "") < words(m.text) ? m.id : null;
 }
 
 export function removeMessage(id: string) {

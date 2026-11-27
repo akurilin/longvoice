@@ -152,6 +152,11 @@ export type ClientMessage =
   | { type: "retry" }
   /** Discard the conversation and start a fresh session on this connection (settings are kept). */
   | { type: "reset_session" }
+  /**
+   * Play an assistant answer from the sentence containing word `wordIndex` (counted over the
+   * displayed text). Without `wordIndex`, resume where the user stopped hearing it.
+   */
+  | { type: "play_from"; messageId: string; wordIndex?: number }
   | { type: "update_settings"; settings: Partial<SessionSettings> }
   | ({ type: "playback" } & PlaybackReport)
   | { type: "client_error"; code: "mic_denied" | "mic_lost" | "playback_blocked"; message: string };

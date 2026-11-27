@@ -1,5 +1,5 @@
 import { controller } from "../controller";
-import { useApp } from "../store";
+import { resumableStoppedAnswer, useApp } from "../store";
 import { Icon } from "./Icon";
 
 function SideButton({
@@ -44,14 +44,20 @@ export function Controls() {
   const micOn = useApp((s) => s.micOn);
   const hasSuspended = useApp((s) => s.hasSuspended);
 
+  const stoppedAnswer = useApp(resumableStoppedAnswer);
+
   const busy = state === "processing" || state === "generating" || state === "speaking" || state === "interrupted";
-  const canResumeOriginal = hasSuspended && (state === "listening" || state === "idle");
+  const resting = state === "listening" || state === "idle";
+  const canResumeOriginal = hasSuspended && resting;
 
   let pauseButton;
   if (state === "paused") {
     pauseButton = <SideButton label="Resume" icon="play" onClick={() => controller.resume()} highlight />;
   } else if (canResumeOriginal) {
     pauseButton = <SideButton label="Continue" icon="play" onClick={() => controller.resume()} highlight />;
+  } else if (resting && stoppedAnswer) {
+    // A stopped answer can be picked up again at the sentence where listening stopped.
+    pauseButton = <SideButton label="Resume" icon="play" onClick={() => controller.playFrom(stoppedAnswer)} highlight />;
   } else {
     pauseButton = <SideButton label="Pause" icon="pause" onClick={() => controller.pause()} disabled={!busy} />;
   }

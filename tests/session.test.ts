@@ -356,6 +356,93 @@ describe("session pipeline (mocked providers)", () => {
     expect(messages(h)[1].text.length).toBeGreaterThan(messages(h)[1].heardText!.length);
   });
 
+  it("turning the mic off ('End live') keeps the answer playing", async () => {
+    const h = await createHarness();
+    h.llm.queue({ deltas: ANSWER });
+    await startMic(h);
+    await askAndWaitForAudio(h);
+    await h.play(h.client.playable()[0]);
+    await h.session.handleMessage({ type: "end_session" });
+    expect(h.session.active).toBeDefined();
+    expect(messages(h)[1].status).toBe("streaming");
+    expect(h.session.state).toBe("speaking");
+    await h.playAll();
+    expect(messages(h)[1].status).toBe("complete");
+    expect(h.session.state).toBe("idle"); // rests in idle, not listening
+  });
+
+  it("Resume on a stopped answer continues from the sentence where listening stopped", async () => {
+    const h = await createHarness();
+    h.llm.queue({ deltas: ANSWER });
+    await startMic(h);
+    await askAndWaitForAudio(h);
+    await waitFor(() => h.session.active?.generationComplete === true, 2000, "generation");
+    const sentences = h.session.active!.segments.map((s) => s.text);
+    await h.play(h.client.playable()[0]);
+    await h.session.handleMessage({ type: "stop" });
+    expect(messages(h)[1].status).toBe("interrupted");
+
+    await h.session.handleMessage({ type: "play_from", messageId: messages(h)[1].id });
+    await waitFor(() => h.client.playable().length > 0, 2000, "resumed audio");
+    expect(h.client.playable()[0].text).toBe(sentences[1]);
+    expect(messages(h)[1].status).toBe("streaming");
+    await h.playAll();
+    expect(messages(h)[1].status).toBe("complete");
+    expect(h.session.state).toBe("listening");
+  });
+
+  it("tapping a sentence plays from there, in the current answer or an older one", async () => {
+    const h = await createHarness();
+    const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
+    h.llm.queue({ deltas: ANSWER });
+    await startMic(h);
+    await askAndWaitForAudio(h);
+    await waitFor(() => h.session.active?.generationComplete === true, 2000, "generation");
+    const sentences = h.session.active!.segments.map((s) => s.text);
+    const startOf = (i: number) => sentences.slice(0, i).reduce((n, s) => n + words(s), 0);
+
+    // Jump ahead within the answer that's playing.
+    await h.play(h.client.playable()[0]);
+    const first = messages(h)[1];
+    await h.session.handleMessage({ type: "play_from", messageId: first.id, wordIndex: startOf(3) + 1 });
+    await waitFor(() => h.client.playable().length > 0, 2000, "audio after jump");
+    expect(h.client.playable()[0].text).toBe(sentences[3]);
+    await h.playAll();
+    expect(first.status).toBe("complete");
+
+    // Ask something else, then go back and replay the first answer from its second sentence.
+    h.llm.queue({ deltas: ["Tides come from the Moon. ", "They rise twice a day. "] });
+    h.stt.say("How do tides work?");
+    await waitFor(() => h.client.playable().length > 0, 2000, "second answer audio");
+    await h.playAll();
+    const ttsBefore = h.tts.requests.length;
+    await h.session.handleMessage({ type: "play_from", messageId: first.id, wordIndex: startOf(1) });
+    await waitFor(() => h.client.playable().length > 0, 2000, "replayed audio");
+    expect(h.client.playable()[0].text).toBe(sentences[1]);
+    expect(first.status).toBe("streaming");
+    await h.playAll();
+    expect(first.status).toBe("complete");
+    // Only the replayed sentences were synthesized again, not the skipped first one.
+    expect(h.tts.requests.slice(ttsBefore).map((r) => r.text)).toEqual(sentences.slice(1));
+  });
+
+  it("switching the voice mid-answer re-speaks the current sentence in the new voice", async () => {
+    const h = await createHarness();
+    h.llm.queue({ deltas: ANSWER });
+    await startMic(h);
+    await askAndWaitForAudio(h);
+    await waitFor(() => h.session.active?.generationComplete === true, 2000, "generation");
+    const sentences = h.session.active!.segments.map((s) => s.text);
+    await h.play(h.client.playable()[0]);
+    const epochBefore = h.client.epoch;
+
+    await h.session.handleMessage({ type: "update_settings", settings: { voiceId: "new-voice" } });
+    expect(h.client.epoch).toBeGreaterThan(epochBefore); // queued old-voice audio is dropped
+    await waitFor(() => h.client.playable().length > 0, 2000, "new-voice audio");
+    expect(h.client.playable()[0].text).toBe(sentences[1]);
+    expect(h.tts.requests.find((r) => r.text === sentences[1] && r.voiceId === "new-voice")).toBeDefined();
+  });
+
   it("on reconnect with the same epoch, resends only segments the client never received", async () => {
     const h = await createHarness({ config: { audioBufferAheadMs: 30000 } });
     h.llm.queue({ deltas: ANSWER });

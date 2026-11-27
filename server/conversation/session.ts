@@ -20,7 +20,7 @@ import type { Providers, SttStream } from "../providers/types";
 import { isAbortError } from "../providers/types";
 import { heuristicIntent, isLikelyEcho, isSubstantive, matchCommand, type ControlCommand, type InterruptionIntent } from "./intents";
 import { buildContext, CLARIFICATION_NOTE, CONTINUATION_NOTE, systemInstructions } from "./prompts";
-import { ResponseRun, type ResponseKind, type SegmentRecord } from "./responseRun";
+import { countWords, ResponseRun, type ResponseKind, type SegmentRecord } from "./responseRun";
 import { transition, type MachineContext, type MachineEvent, type WorkState } from "./stateMachine";
 
 export interface Transport {
@@ -217,6 +217,8 @@ export class Session {
         return this.userResume();
       case "stop":
         return this.stopAll();
+      case "play_from":
+        return this.playFrom(String(msg.messageId ?? ""), Number.isInteger(msg.wordIndex) ? msg.wordIndex : undefined);
       case "retry":
         return this.retry();
       case "update_settings":
@@ -624,6 +626,75 @@ export class Session {
     this.pump();
   }
 
+  /**
+   * Play an assistant answer from a given word (a tapped sentence), or, with no
+   * word, from where the user stopped hearing it ("Resume" on a stopped answer).
+   *
+   *   current / on-hold answer → jump within it (generation keeps running)
+   *   stopped / older answer   → rebuild playback from its saved text; only the
+   *                              sentences actually listened to get synthesized
+   *
+   * Whatever else was playing is stopped (an answer on hold stays on hold).
+   */
+  private playFrom(messageId: string, wordIndex?: number): void {
+    const msg = this.messages.find((m) => m.id === messageId && m.role === "assistant");
+    if (!msg || !msg.text.trim()) return;
+    this.clearInterruptTimer();
+    if (this.ctx.state === "error") {
+      this.pendingRetry = undefined;
+      this.send({ type: "error_cleared" });
+      this.dispatch({ type: "DISMISS_ERROR" });
+    }
+
+    let run: ResponseRun | undefined;
+    if (this.active?.assistantMessageId === messageId) run = this.active;
+    else if (this.suspended?.assistantMessageId === messageId) {
+      run = this.suspended;
+      this.suspended = undefined;
+      run.suspended = false;
+    } else run = this.replayRun(msg);
+
+    if (this.active && this.active !== run) this.cancelRun(this.active);
+    run.ttsAbort?.abort(); // an in-flight sentence may be from before the jump
+    run.seekToWord(wordIndex ?? countWords(msg.heardText ?? ""));
+    run.cancelled = false;
+    this.active = run;
+    this.updateMessage(run, { status: "streaming" });
+    this.newEpoch(run.id, false);
+    this.dispatch({ type: "RESUME", target: this.workTarget(run) });
+    this.sendState();
+    log(this.id, "play_from", { wordIndex: wordIndex ?? null });
+    this.pump();
+  }
+
+  /** A fresh, fully generated run over an existing answer's text, for replaying it. */
+  private replayRun(msg: ConversationMessage): ResponseRun {
+    const idx = this.messages.indexOf(msg);
+    const question = [...this.messages.slice(0, idx)].reverse().find((m) => m.role === "user");
+    const run = new ResponseRun(msg.kind ?? "answer", question?.id ?? "", msg.id, this.now());
+    run.text = msg.text;
+    for (const s of msg.sources ?? []) run.addSource(s);
+    run.addSegments([...run.segmenter.push(msg.text), ...run.segmenter.flush()]);
+    run.generationComplete = true;
+    msg.responseId = run.id;
+    return run;
+  }
+
+  /** Voice changed mid-answer: re-speak from the current sentence in the new voice right away. */
+  private switchVoiceLive(): void {
+    const run = this.active;
+    if (!run || !["generating", "speaking", "paused"].includes(this.ctx.state)) return;
+    run.ttsAbort?.abort();
+    run.prepareResume(true);
+    for (const s of run.segments) {
+      if (s.status === "played") continue;
+      s.audio = undefined;
+      s.status = "queued";
+    }
+    this.newEpoch(run.id, this.ctx.state === "paused");
+    this.pump();
+  }
+
   private cancelRun(run: ResponseRun, opts: { remove?: boolean } = {}): void {
     run.cancelled = true;
     run.llmAbort.abort();
@@ -815,6 +886,8 @@ export class Session {
     } finally {
       run.ttsBusy = false;
       if (run.ttsAbort === abort) run.ttsAbort = undefined;
+      // Aborted by a jump or voice switch: the TTS slot is free again, so start the next sentence.
+      if (abort.signal.aborted && run === this.active) queueMicrotask(() => this.pump());
     }
     this.pump();
   }
@@ -983,8 +1056,10 @@ export class Session {
     if (patch.playbackSpeed && (PLAYBACK_SPEEDS as readonly number[]).includes(patch.playbackSpeed)) s.playbackSpeed = patch.playbackSpeed;
     if (typeof patch.showTranscript === "boolean") s.showTranscript = patch.showTranscript;
     if (typeof patch.webSearch === "boolean") s.webSearch = patch.webSearch;
+    const voiceChanged = s.voiceId !== this.settings.voiceId;
     this.settings = s;
     if (echo) this.send({ type: "settings", settings: s });
+    if (voiceChanged) this.switchVoiceLive();
     this.pump();
   }
 

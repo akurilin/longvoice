@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "deep-voice",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "cd /Users/alex/code/longvoice && PORT=8788 npm run dev"],
+      "port": 5173
+    },
+    {
+      "name": "deep-voice-mock",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "cd /Users/alex/code/longvoice && PORT=8788 MOCK_PROVIDERS=true npm run dev"],
+      "port": 5173
+    }
+  ]
+}

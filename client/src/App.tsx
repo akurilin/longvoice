@@ -14,11 +14,10 @@ function formatSpeed(speed: PlaybackSpeed): string {
   return Number.isInteger(speed) ? `${speed}.0×` : `${speed}×`;
 }
 
-function SpeedControl() {
-  const speed = useApp((s) => s.settings?.playbackSpeed ?? 1);
+/** Header menu open/close state that also closes on an outside tap or Escape. */
+function useHeaderMenu() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
@@ -34,6 +33,77 @@ function SpeedControl() {
       window.removeEventListener("keydown", onKey);
     };
   }, [open]);
+  return { open, setOpen, ref };
+}
+
+/** ElevenLabs names look like "George - Warm, Captivating Storyteller": split into name + description. */
+function splitVoiceName(full: string): { name: string; description: string } {
+  const [name, ...rest] = full.split(" - ");
+  return { name: name.trim(), description: rest.join(" - ").trim() };
+}
+
+// A store selector must return the same object each time, or React re-renders forever.
+const NO_VOICES: { id: string; name: string }[] = [];
+
+/** Header pill showing the current voice; opens a list to switch (takes effect from the current sentence). */
+function VoiceControl() {
+  const voiceId = useApp((s) => s.settings?.voiceId);
+  const voices = useApp((s) => s.config?.voices ?? NO_VOICES);
+  const { open, setOpen, ref } = useHeaderMenu();
+  if (voices.length < 2) return null;
+  const current = voices.find((v) => v.id === voiceId);
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        aria-label={`Voice: ${current?.name ?? "default"}. Change voice`}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => setOpen((v) => !v)}
+        className={`group flex h-9 max-w-[8.5rem] items-center gap-1.5 rounded-full border border-line bg-ink-2 pl-3 pr-2.5 text-xs font-semibold text-muted transition duration-200 ease-out hover:-translate-y-px hover:border-cream/30 hover:bg-ink-3 hover:text-cream active:translate-y-0 active:scale-90 ${
+          open ? "border-cream/30 text-cream" : ""
+        }`}
+      >
+        <span className="truncate">{current ? splitVoiceName(current.name).name : "Voice"}</span>
+        <Icon name="chevron" className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${open ? "rotate-180" : "group-hover:translate-y-px"}`} />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="Voice"
+          className="pop-in scroll-soft absolute right-0 top-11 z-20 max-h-[60dvh] w-64 origin-top-right overflow-y-auto rounded-2xl border border-line bg-ink-2 p-1.5 shadow-xl"
+        >
+          {voices.map((v) => {
+            const { name, description } = splitVoiceName(v.name);
+            const selected = v.id === voiceId;
+            return (
+              <button
+                key={v.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={selected}
+                onClick={() => {
+                  controller.updateSettings({ voiceId: v.id });
+                  setOpen(false);
+                }}
+                className={`flex w-full flex-col items-start rounded-xl px-3 py-2 text-left transition duration-150 ease-out active:scale-[0.97] ${
+                  selected ? "bg-amber text-ink" : "text-cream hover:translate-x-0.5 hover:bg-ink-3"
+                }`}
+              >
+                <span className="text-sm font-medium">{name}</span>
+                {description && <span className={`text-[11px] ${selected ? "text-ink/70" : "text-faint"}`}>{description}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SpeedControl() {
+  const speed = useApp((s) => s.settings?.playbackSpeed ?? 1);
+  const { open, setOpen, ref } = useHeaderMenu();
 
   const boosted = speed > 1;
   return (
@@ -118,6 +188,7 @@ export default function App() {
           {s.config?.mock && <span className="rounded-md bg-amber/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber">Mock</span>}
         </div>
         <div className="flex items-center gap-1">
+          <VoiceControl />
           <SpeedControl />
           <button
             type="button"

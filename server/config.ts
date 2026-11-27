@@ -9,10 +9,8 @@ function num(name: string, fallback: number): number {
   const v = Number(process.env[name]);
   return Number.isFinite(v) && process.env[name]?.trim() !== "" && process.env[name] !== undefined ? v : fallback;
 }
-function optNum(name: string): number | undefined {
-  const v = process.env[name]?.trim();
-  return v && Number.isFinite(Number(v)) ? Number(v) : undefined;
-}
+const DEFAULT_MIN_TURN_SILENCE_MS = 1500;
+const DEFAULT_MAX_TURN_SILENCE_MS = 3000;
 const TURN_MODES: readonly AssemblyAiTurnMode[] = ["min_latency", "balanced", "max_accuracy"];
 function turnMode(v: string): AssemblyAiTurnMode {
   if ((TURN_MODES as readonly string[]).includes(v)) return v as AssemblyAiTurnMode;
@@ -53,9 +51,10 @@ export interface AppConfig {
   assemblyaiApiKey?: string;
   assemblyaiSpeechModel: string;
   sttTurnMode: AssemblyAiTurnMode;
-  /** Unset = use the turn mode's preset. */
-  sttMinTurnSilenceMs?: number;
-  sttMaxTurnSilenceMs?: number;
+  /** Silence before AssemblyAI checks whether the sentence sounds finished (overrides the preset). */
+  sttMinTurnSilenceMs: number;
+  /** Silence that ends the turn even if the thought sounds unfinished (overrides the preset). */
+  sttMaxTurnSilenceMs: number;
 
   elevenlabsApiKey?: string;
   elevenlabsModelId: string;
@@ -105,8 +104,10 @@ export function loadConfig(): AppConfig {
     assemblyaiApiKey: process.env.ASSEMBLYAI_API_KEY || undefined,
     assemblyaiSpeechModel: str("ASSEMBLYAI_SPEECH_MODEL", "assemblyai-stt-3-7-realtime-agent"),
     sttTurnMode: turnMode(str("STT_TURN_MODE", "balanced")),
-    sttMinTurnSilenceMs: optNum("STT_MIN_TURN_SILENCE_MS"),
-    sttMaxTurnSilenceMs: optNum("STT_MAX_TURN_SILENCE_MS"),
+    // More patient than any AssemblyAI preset (balanced: 128 / 1280 ms): questions here are long and
+    // thoughtful, so a breath after "How do tides work?" shouldn't end the turn before "…and why twice a day?".
+    sttMinTurnSilenceMs: num("STT_MIN_TURN_SILENCE_MS", DEFAULT_MIN_TURN_SILENCE_MS),
+    sttMaxTurnSilenceMs: num("STT_MAX_TURN_SILENCE_MS", DEFAULT_MAX_TURN_SILENCE_MS),
 
     elevenlabsApiKey: process.env.ELEVENLABS_API_KEY || undefined,
     elevenlabsModelId: str("ELEVENLABS_MODEL_ID", "eleven_multilingual_v2"),

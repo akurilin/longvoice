@@ -108,7 +108,8 @@ All configuration is via environment variables; see [.env.example](.env.example)
 | `OPENAI_BASE_URL` | OpenAI | Any Responses-API–compatible endpoint |
 | `ASSEMBLYAI_SPEECH_MODEL` | `assemblyai-stt-3-7-realtime-agent` | Streaming speech model |
 | `STT_TURN_MODE` | `balanced` | End-of-turn preset (`min_latency` / `balanced` / `max_accuracy`) |
-| `STT_MAX_TURN_SILENCE_MS` | preset (1280 for `balanced`) | Silence that always ends a turn; raise it if pauses cut questions off |
+| `STT_MIN_TURN_SILENCE_MS` | `1500` | Silence before a complete-sounding sentence ends the turn |
+| `STT_MAX_TURN_SILENCE_MS` | `3000` | Silence that always ends a turn; raise it if pauses cut questions off |
 | `AUDIO_BUFFER_AHEAD_MS` | `10000` | TTS lookahead (backpressure) |
 | `ELEVENLABS_MODEL_ID` | `eleven_multilingual_v2` | Quality-first; `eleven_flash_v2_5` is faster |
 | `SESSION_MAX_MINUTES` | `120` | Hard session length cap |

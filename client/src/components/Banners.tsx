@@ -18,7 +18,11 @@ export function Banners() {
             Connection lost — reconnecting…
             {hasMessages && <span className="block text-xs text-muted">Your conversation so far is kept.</span>}
           </span>
-          <button type="button" onClick={() => controller.reconnect()} className="shrink-0 rounded-lg px-3 py-2 text-sm font-medium text-rose">
+          <button
+            type="button"
+            onClick={() => controller.reconnect()}
+            className="shrink-0 rounded-lg px-3 py-2 text-sm font-medium text-rose transition duration-200 ease-out hover:bg-rose/15 hover:text-cream active:scale-95"
+          >
             Retry now
           </button>
         </div>
@@ -27,8 +31,13 @@ export function Banners() {
         <div role="alert" className="rounded-xl border border-rose/40 bg-rose/10 px-3.5 py-3 text-sm text-cream">
           <div className="flex items-start gap-3">
             <p className="min-w-0 flex-1 font-medium">{error.message}</p>
-            <button type="button" aria-label="Dismiss" onClick={() => controller.dismissError()} className="-m-1.5 shrink-0 p-1.5 text-muted">
-              <Icon name="close" className="h-4 w-4" />
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => controller.dismissError()}
+              className="group -m-1.5 shrink-0 rounded-full p-1.5 text-muted transition duration-200 ease-out hover:bg-rose/15 hover:text-cream active:scale-90"
+            >
+              <Icon name="close" className="h-4 w-4 transition-transform duration-300 ease-out group-hover:rotate-90" />
             </button>
           </div>
           {error.help && <p className="mt-1 text-xs leading-relaxed text-muted">{error.help}</p>}
@@ -36,9 +45,9 @@ export function Banners() {
             <button
               type="button"
               onClick={() => controller.retry()}
-              className="mt-2.5 inline-flex min-h-11 items-center gap-2 rounded-lg bg-rose/20 px-4 text-sm font-medium text-cream active:scale-95"
+              className="group mt-2.5 inline-flex min-h-11 items-center gap-2 rounded-lg bg-rose/20 px-4 text-sm font-medium text-cream transition duration-200 ease-out hover:-translate-y-px hover:bg-rose/30 active:translate-y-0 active:scale-95"
             >
-              <Icon name="retry" className="h-4 w-4" /> Retry
+              <Icon name="retry" className="h-4 w-4 transition-transform duration-500 ease-out group-hover:rotate-[360deg]" /> Retry
             </button>
           )}
         </div>
@@ -47,7 +56,7 @@ export function Banners() {
         <button
           type="button"
           onClick={() => controller.unblockAudio()}
-          className="w-full rounded-xl border border-amber/50 bg-amber/10 px-4 py-3 text-sm font-medium text-amber"
+          className="w-full rounded-xl border border-amber/50 bg-amber/10 px-4 py-3 text-sm font-medium text-amber transition duration-200 ease-out hover:border-amber hover:bg-amber/20 active:scale-[0.98]"
         >
           The browser paused audio. Tap to keep listening.
         </button>

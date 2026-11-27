@@ -8,6 +8,13 @@ function confirmAndReset() {
   if (window.confirm("Start a new session? This conversation will be cleared.")) controller.resetSession();
 }
 
+// Quiet text-and-icon pill: brightens and gains a background on hover, squishes on press.
+const GHOST_PILL =
+  "group inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-xs text-faint transition duration-200 ease-out hover:bg-ink-3 hover:text-cream active:scale-95";
+// Round icon button beside the text box.
+const ROUND_ICON =
+  "group grid h-12 w-12 shrink-0 place-items-center rounded-full transition duration-200 ease-out enabled:active:scale-90";
+
 /** Optional typed input (for noisy places, or when the microphone is unavailable), plus "New session". */
 export function Composer() {
   const [open, setOpen] = useState(false);
@@ -20,12 +27,13 @@ export function Composer() {
     return (
       <div className="flex justify-center gap-2 px-4 pb-2">
         {canReset && (
-          <button type="button" onClick={confirmAndReset} className="inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-xs text-faint">
-            <Icon name="reset" className="h-4 w-4" /> New session
+          <button type="button" onClick={confirmAndReset} className={GHOST_PILL}>
+            {/* The arrow winds backwards on hover, hinting "start over". */}
+            <Icon name="reset" className="h-4 w-4 transition-transform duration-500 ease-out group-hover:-rotate-180" /> New session
           </button>
         )}
-        <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-xs text-faint">
-          <Icon name="keyboard" className="h-4 w-4" /> Type instead
+        <button type="button" onClick={() => setOpen(true)} className={GHOST_PILL}>
+          <Icon name="keyboard" className="h-4 w-4 transition-transform duration-200 ease-out group-hover:-translate-y-0.5" /> Type instead
         </button>
       </div>
     );
@@ -48,9 +56,9 @@ export function Composer() {
           onClick={confirmAndReset}
           aria-label="New session"
           title="New session"
-          className="grid h-12 w-12 shrink-0 place-items-center rounded-full border border-line bg-ink-2 text-muted"
+          className={`${ROUND_ICON} border border-line bg-ink-2 text-muted hover:border-cream/30 hover:bg-ink-3 hover:text-cream`}
         >
-          <Icon name="reset" className="h-5 w-5" />
+          <Icon name="reset" className="h-5 w-5 transition-transform duration-500 ease-out group-hover:-rotate-180" />
         </button>
       )}
       <label className="sr-only" htmlFor="composer">
@@ -71,15 +79,16 @@ export function Composer() {
           if (e.key === "Escape") setOpen(false);
         }}
         placeholder="Type a question or follow-up…"
-        className="max-h-32 min-h-12 min-w-0 flex-1 resize-none rounded-2xl border border-line bg-ink-2 px-4 py-3 text-base text-cream placeholder:text-faint focus:border-amber/60 focus:outline-none"
+        className="max-h-32 min-h-12 min-w-0 flex-1 resize-none rounded-2xl border border-line bg-ink-2 px-4 py-3 text-base text-cream transition-colors duration-200 placeholder:text-faint hover:border-cream/25 focus:border-amber/60 focus:outline-none focus:hover:border-amber/60"
       />
       <button
         type="submit"
         disabled={!text.trim()}
         aria-label="Send"
-        className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-amber text-ink disabled:opacity-30"
+        className={`${ROUND_ICON} bg-amber text-ink disabled:opacity-30 enabled:hover:scale-105 enabled:hover:brightness-110 enabled:hover:shadow-[0_6px_22px_-6px_rgba(232,180,106,0.7)]`}
       >
-        <Icon name="send" className="h-5 w-5" />
+        {/* The arrow nudges forward when there's something to send. */}
+        <Icon name="send" className="h-5 w-5 transition-transform duration-200 ease-out group-enabled:group-hover:translate-x-0.5" />
       </button>
     </form>
   );

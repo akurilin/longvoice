@@ -227,7 +227,7 @@ export function Transcript() {
                       target="_blank"
                       rel="noopener noreferrer"
                       title={src.title ? `${src.title} — ${src.url}` : src.url}
-                      className="inline-flex max-w-[16rem] items-center truncate rounded-full border border-line/80 bg-ink-2 px-2.5 py-1 text-[11px] text-muted transition hover:border-amber/50 hover:text-cream"
+                      className="inline-flex max-w-[16rem] items-center truncate rounded-full border border-line/80 bg-ink-2 px-2.5 py-1 text-[11px] text-muted transition duration-200 ease-out hover:-translate-y-px hover:border-amber/50 hover:bg-ink-3 hover:text-cream active:translate-y-0 active:scale-95"
                     >
                       {sourceLabel(src.url, src.title)}
                     </a>

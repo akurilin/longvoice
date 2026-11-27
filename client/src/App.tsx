@@ -44,11 +44,11 @@ function SpeedControl() {
         aria-expanded={open}
         aria-haspopup="menu"
         onClick={() => setOpen((v) => !v)}
-        className={`h-9 rounded-full border px-3 text-xs font-semibold tabular-nums transition active:scale-95 ${
+        className={`h-9 rounded-full border px-3 text-xs font-semibold tabular-nums transition duration-200 ease-out hover:-translate-y-px active:translate-y-0 active:scale-90 ${
           boosted
-            ? "border-amber/50 bg-amber/15 text-amber"
-            : "border-line bg-ink-2 text-muted hover:text-cream"
-        }`}
+            ? "border-amber/50 bg-amber/15 text-amber hover:border-amber hover:bg-amber/25"
+            : "border-line bg-ink-2 text-muted hover:border-cream/30 hover:bg-ink-3 hover:text-cream"
+        } ${open ? "border-cream/30 text-cream" : ""}`}
       >
         {speed}×
       </button>
@@ -56,7 +56,7 @@ function SpeedControl() {
         <div
           role="menu"
           aria-label="Playback speed"
-          className="absolute right-0 top-11 z-20 flex gap-1 rounded-2xl border border-line bg-ink-2 p-1.5 shadow-xl"
+          className="pop-in absolute right-0 top-11 z-20 flex origin-top-right gap-1 rounded-2xl border border-line bg-ink-2 p-1.5 shadow-xl"
         >
           {PLAYBACK_SPEEDS.map((opt) => (
             <button
@@ -68,8 +68,8 @@ function SpeedControl() {
                 controller.updateSettings({ playbackSpeed: opt });
                 setOpen(false);
               }}
-              className={`min-h-9 min-w-[3.1rem] rounded-xl px-2 text-xs font-medium tabular-nums transition active:scale-95 ${
-                opt === speed ? "bg-amber text-ink" : "text-muted hover:bg-ink-3 hover:text-cream"
+              className={`min-h-9 min-w-[3.1rem] rounded-xl px-2 text-xs font-medium tabular-nums transition duration-150 ease-out active:scale-90 ${
+                opt === speed ? "bg-amber text-ink" : "text-muted hover:-translate-y-px hover:bg-ink-3 hover:text-cream"
               }`}
             >
               {formatSpeed(opt)}
@@ -123,9 +123,10 @@ export default function App() {
             type="button"
             aria-label="Settings"
             onClick={() => useApp.setState({ settingsOpen: true })}
-            className="-mr-2 grid h-11 w-11 place-items-center rounded-full text-muted active:bg-ink-3"
+            className="group -mr-2 grid h-11 w-11 place-items-center rounded-full text-muted transition duration-200 ease-out hover:bg-ink-3 hover:text-cream active:scale-90 active:bg-ink-3"
           >
-            <Icon name="settings" className="h-5 w-5" />
+            {/* The gear turns a notch on hover. */}
+            <Icon name="settings" className="h-5 w-5 transition-transform duration-500 ease-out group-hover:rotate-90" />
           </button>
         </div>
       </header>

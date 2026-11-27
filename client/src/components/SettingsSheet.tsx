@@ -47,7 +47,9 @@ function Segmented<T extends string | number>({
           type="button"
           aria-pressed={o.id === value}
           onClick={() => onChange(o.id)}
-          className={`min-h-11 rounded-lg px-1 text-sm transition ${o.id === value ? "bg-cream text-ink" : "text-muted"}`}
+          className={`min-h-11 rounded-lg px-1 text-sm transition duration-200 ease-out active:scale-95 ${
+            o.id === value ? "bg-cream text-ink shadow-sm" : "text-muted hover:bg-ink-2 hover:text-cream"
+          }`}
         >
           <span className="block font-medium">{o.label}</span>
           {o.hint && <span className={`block text-[10px] ${o.id === value ? "text-ink/60" : "text-faint"}`}>{o.hint}</span>}
@@ -58,7 +60,10 @@ function Segmented<T extends string | number>({
 }
 
 const selectClass =
-  "min-h-12 w-full appearance-none rounded-xl border border-line bg-ink-3 px-3.5 text-base text-cream focus:border-amber/60 focus:outline-none";
+  "min-h-12 w-full appearance-none rounded-xl border border-line bg-ink-3 px-3.5 text-base text-cream transition-colors duration-200 hover:border-cream/30 hover:bg-[#2d2a23] focus:border-amber/60 focus:outline-none";
+// Toggle rows: the whole row highlights on hover since the whole row is clickable.
+const toggleRowClass =
+  "-mx-2 flex min-h-12 items-center justify-between gap-4 rounded-xl px-2 transition-colors duration-200 hover:bg-ink-3/70";
 
 export function SettingsSheet() {
   const open = useApp((s) => s.settingsOpen);
@@ -79,19 +84,24 @@ export function SettingsSheet() {
   const last = metrics[metrics.length - 1];
 
   return (
-    <div className="fixed inset-0 z-20 flex items-end justify-center bg-black/60 sm:items-center" onClick={close}>
+    <div className="fade-in fixed inset-0 z-20 flex items-end justify-center bg-black/60 sm:items-center" onClick={close}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
         onClick={(e) => e.stopPropagation()}
-        className="scroll-soft max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-line bg-ink-2 px-5 pt-4 sm:rounded-3xl"
+        className="sheet-in scroll-soft max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-line bg-ink-2 px-5 pt-4 sm:rounded-3xl"
         style={{ paddingBottom: "max(20px, env(safe-area-inset-bottom))" }}
       >
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Settings</h2>
-          <button type="button" onClick={close} aria-label="Close settings" className="-mr-2 grid h-11 w-11 place-items-center rounded-full text-muted">
-            <Icon name="close" className="h-5 w-5" />
+          <button
+            type="button"
+            onClick={close}
+            aria-label="Close settings"
+            className="group -mr-2 grid h-11 w-11 place-items-center rounded-full text-muted transition duration-200 ease-out hover:bg-ink-3 hover:text-cream active:scale-90"
+          >
+            <Icon name="close" className="h-5 w-5 transition-transform duration-300 ease-out group-hover:rotate-90" />
           </button>
         </div>
 
@@ -143,7 +153,7 @@ export function SettingsSheet() {
             </select>
           </Field>
 
-          <label className="flex min-h-12 items-center justify-between gap-4">
+          <label className={toggleRowClass}>
             <span>
               <span className="block text-sm font-medium">Web search</span>
               <span className="block text-xs text-faint">Let the model search the web for recent developments and current facts.</span>
@@ -156,7 +166,7 @@ export function SettingsSheet() {
             />
           </label>
 
-          <label className="flex min-h-12 items-center justify-between gap-4">
+          <label className={toggleRowClass}>
             <span>
               <span className="block text-sm font-medium">Show transcript</span>
               <span className="block text-xs text-faint">Hide it to keep the screen calm while listening.</span>

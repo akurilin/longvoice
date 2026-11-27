@@ -20,12 +20,19 @@ function SideButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`flex w-20 flex-col items-center gap-1.5 rounded-2xl py-2 text-xs font-medium transition disabled:opacity-30 ${
-        highlight ? "text-amber" : "text-muted"
-      } enabled:active:scale-95`}
+      className={`group flex w-20 flex-col items-center gap-1.5 rounded-2xl py-2 text-xs font-medium transition duration-200 ease-out disabled:opacity-30 enabled:active:scale-90 ${
+        highlight ? "text-amber" : "text-muted enabled:hover:text-cream"
+      }`}
     >
-      <span className={`grid h-14 w-14 place-items-center rounded-full border ${highlight ? "border-amber/60 bg-amber/10" : "border-line bg-ink-2"}`}>
-        <Icon name={icon} filled={icon !== "pause"} className="h-5 w-5" />
+      {/* Hover: the circle lifts, brightens and casts a soft glow; press: the whole button squishes. */}
+      <span
+        className={`grid h-14 w-14 place-items-center rounded-full border transition duration-200 ease-out group-enabled:group-hover:-translate-y-0.5 ${
+          highlight
+            ? "border-amber/60 bg-amber/10 group-enabled:group-hover:border-amber group-enabled:group-hover:bg-amber/20 group-enabled:group-hover:shadow-[0_6px_22px_-6px_rgba(232,180,106,0.6)]"
+            : "border-line bg-ink-2 group-enabled:group-hover:border-cream/30 group-enabled:group-hover:bg-ink-3 group-enabled:group-hover:shadow-[0_6px_20px_-8px_rgba(0,0,0,0.8)]"
+        }`}
+      >
+        <Icon name={icon} filled={icon !== "pause"} className="h-5 w-5 transition-transform duration-200 group-enabled:group-hover:scale-110" />
       </span>
       {label}
     </button>
@@ -58,13 +65,18 @@ export function Controls() {
             type="button"
             onClick={() => (micOn ? controller.endSession() : void controller.startSession())}
             aria-label={micOn ? "End live voice session" : "Start live voice session"}
-            className={`grid h-[76px] w-[76px] place-items-center rounded-full transition active:scale-95 ${
-              micOn ? "border border-sage/50 bg-sage/15 text-sage" : "bg-amber text-ink shadow-[0_8px_30px_-6px_rgba(232,180,106,0.55)]"
+            className={`peer group grid h-[76px] w-[76px] place-items-center rounded-full transition duration-200 ease-out hover:scale-105 active:scale-90 active:duration-75 ${
+              micOn
+                ? "border border-sage/50 bg-sage/15 text-sage hover:border-sage hover:bg-sage/25 hover:shadow-[0_8px_30px_-8px_rgba(156,195,165,0.6)]"
+                : "bg-amber text-ink shadow-[0_8px_30px_-6px_rgba(232,180,106,0.55)] hover:brightness-110 hover:shadow-[0_10px_40px_-4px_rgba(232,180,106,0.8)]"
             }`}
           >
-            <Icon name={micOn ? "close" : "liveVoice"} className={micOn ? "h-7 w-7" : "h-9 w-9"} />
+            <Icon
+              name={micOn ? "close" : "liveVoice"}
+              className={`transition-transform duration-300 ease-out ${micOn ? "h-7 w-7 group-hover:rotate-90" : "h-9 w-9 group-hover:scale-110"}`}
+            />
           </button>
-          <span className="text-xs font-medium text-muted">{micOn ? "End live" : "Go live"}</span>
+          <span className="text-xs font-medium text-muted transition-colors duration-200 peer-hover:text-cream">{micOn ? "End live" : "Go live"}</span>
         </div>
         {pauseButton}
       </div>

@@ -1,6 +1,6 @@
 # Manual device testing (Milestone 4)
 
-Automated tests cover the conversation logic with mocked providers (`npm test`). Before a manual pass, run `npm run test:live` to confirm the real providers work end to end (spoken question → transcript → spoken answer → typed follow-up); see the README's Testing section. The checks below need real devices, real API keys and HTTPS (use a tunnel such as `cloudflared tunnel --url http://localhost:5173` during development). **None of these have been run yet**; fill in the results.
+Automated tests cover the conversation logic with mocked providers (`npm test`). Before a manual pass, run `npm run test:live` to confirm the real providers work end to end (spoken question → transcript → spoken answer → typed follow-up); see the Testing section of the [developer guide](DEVELOPER_GUIDE.md#testing). The checks below need real devices, real API keys and HTTPS (use a tunnel such as `cloudflared tunnel --url http://localhost:5173` during development). **None of these have been run yet**; fill in the results.
 
 ## Matrix
 

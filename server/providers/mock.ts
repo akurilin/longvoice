@@ -29,7 +29,7 @@ const MOCK_PARAGRAPHS = [
   "If you change the subject instead, this answer is abandoned and a new one begins.",
   "Generation runs ahead of playback, but only by a few seconds of audio, so little speech is synthesized that you will never hear.",
   "That buffer is configurable on the server with the audio buffer setting.",
-  "The mock voice is just a soft tone, roughly as long as the sentence would take to say.",
+  "The mock voice is silent, but each sentence still takes about as long as it would to say, so you can watch the highlight move.",
   "That is the end of this mock answer.",
 ];
 
@@ -60,7 +60,7 @@ export class MockTts implements TtsProvider {
   async synthesize(req: TtsRequest): Promise<TtsResult> {
     await sleep(150, req.signal);
     const durationMs = Math.max(600, Math.round(req.text.length * 55));
-    return { audio: toneWav(req.text, durationMs), mimeType: "audio/wav", durationMs };
+    return { audio: silentWav(durationMs), mimeType: "audio/wav", durationMs };
   }
   async listVoices() {
     return [
@@ -70,18 +70,14 @@ export class MockTts implements TtsProvider {
   }
 }
 
-/** Quiet tone bursts, one per word, so playback progress is audible. */
-export function toneWav(text: string, durationMs: number, sampleRate = 8000): Buffer {
+/**
+ * Silent audio of a sentence's spoken length. Playback timing, transcript
+ * highlighting, pause/resume and backpressure behave as with a real voice,
+ * without the audible beeping an earlier tone-per-word version produced.
+ */
+export function silentWav(durationMs: number, sampleRate = 8000): Buffer {
   const n = Math.round((durationMs / 1000) * sampleRate);
-  const words = Math.max(1, text.split(/\s+/).length);
-  const samplesPerWord = n / words;
-  const data = Buffer.alloc(n * 2);
-  for (let i = 0; i < n; i++) {
-    const posInWord = (i % samplesPerWord) / samplesPerWord;
-    const env = posInWord < 0.75 ? Math.sin((posInWord / 0.75) * Math.PI) : 0;
-    const v = Math.sin((2 * Math.PI * 196 * i) / sampleRate) * env * 0.08;
-    data.writeInt16LE(Math.round(v * 32767), i * 2);
-  }
+  const data = Buffer.alloc(n * 2); // 16-bit PCM zeros = silence
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
   header.writeUInt32LE(36 + data.length, 4);

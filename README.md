@@ -18,16 +18,19 @@ Deep Voice bridges those two worlds: a real-time, long-form voice conversation w
 
 ## Quick start
 
-Requires Node.js 20.11+ (developed on Node 24).
+Requires Node.js 20.11+ (developed on Node 24) and Python 3 for the `project.py` launcher. Everything goes through one entry point, which installs npm dependencies on first run:
 
-```bash
-npm install
-```
+| Command | What it does |
+|---|---|
+| `./project.py web` | Start the app with real providers (keys from `.env`) |
+| `./project.py web --mock` | Start the app with fake providers, no keys needed |
+| `./project.py test` | Mocked unit + integration tests |
+| `./project.py test-live` | Paid end-to-end smoke test against the real providers |
 
 Try the full interface without any API keys (fake speech recognition, model and voice):
 
 ```bash
-MOCK_PROVIDERS=true npm run dev
+./project.py web --mock
 ```
 
 Open http://localhost:5173. In mock mode, typed questions work fully; spoken input is "transcribed" as canned questions.
@@ -41,10 +44,10 @@ cp .env.example .env
 Fill in `OPENAI_API_KEY`, `ASSEMBLYAI_API_KEY` and `ELEVENLABS_API_KEY`, then:
 
 ```bash
-npm run dev
+./project.py web
 ```
 
-The Vite dev server (port 5173) proxies `/ws` to the backend (port 8787). Microphone access requires a secure context: `localhost` works; for testing on a phone over your LAN you need HTTPS (see below).
+The Vite dev server (port 5173) proxies `/ws` to the backend. The launcher gives the backend the first free port from 8787 up, so it won't collide with other local apps (`--port` picks one explicitly). Microphone access requires a secure context: `localhost` works; for testing on a phone over your LAN you need HTTPS (see below).
 
 ## How it works
 

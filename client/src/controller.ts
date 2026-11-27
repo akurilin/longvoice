@@ -6,8 +6,8 @@ import { Socket } from "./lib/socket";
 import { ScreenWakeLock } from "./lib/wakeLock";
 import { removeMessage, upsertMessage, useApp, type ClientError } from "./store";
 
-const SETTINGS_KEY = "deepvoice.settings";
-const SESSION_KEY = "deepvoice.sessionId";
+const SETTINGS_KEY = "longvoice.settings";
+const SESSION_KEY = "longvoice.sessionId";
 
 function storageGet(store: Storage, key: string): string | null {
   try {
@@ -276,7 +276,7 @@ class Controller {
         break;
       case "metrics":
         useApp.setState((s) => ({ metrics: [...s.metrics.slice(-4), m.metrics] }));
-        console.info("[deep-voice] latency", m.metrics);
+        console.info("[long-voice] latency", m.metrics);
         break;
     }
   }
@@ -326,7 +326,7 @@ class Controller {
 
   private setupMediaSession() {
     if (!("mediaSession" in navigator)) return;
-    navigator.mediaSession.metadata = new MediaMetadata({ title: "Deep Voice", artist: "Conversation" });
+    navigator.mediaSession.metadata = new MediaMetadata({ title: "Long Voice", artist: "Conversation" });
     // Headphone play/pause buttons.
     navigator.mediaSession.setActionHandler("pause", () => this.pause());
     navigator.mediaSession.setActionHandler("play", () => this.resume());

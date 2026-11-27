@@ -21,7 +21,7 @@ const app = createApp({ config, providers, staticDir: existsSync(staticDir) ? st
 
 app.server.listen(config.port, () => {
   console.log(
-    `Deep Voice server on http://localhost:${config.port} ` +
+    `Long Voice server on http://localhost:${config.port} ` +
       `(providers: stt=${providers.stt.name}, llm=${providers.llm.name}, tts=${providers.tts.name}${config.mock ? ", MOCK MODE" : ""})`,
   );
   if (!existsSync(staticDir)) console.log("No built client found; use `npm run dev` and open http://localhost:5173");

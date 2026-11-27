@@ -1,4 +1,4 @@
-# Deep Voice
+# Long Voice
 
 A voice-first web app for long-form, thoughtful conversations with an AI. Ask a question, listen to a detailed spoken answer (2–5 minutes by default), and interrupt at any time to pause, ask a follow-up, or change the subject. The original answer is kept and resumes when you say "continue".
 
@@ -14,7 +14,7 @@ Existing AI tools tend to fall at one of two extremes:
 - **Real-time voice assistants** optimize for low latency using lighter models, producing brief one- or two-sentence bursts that trade away depth and completeness.
 - **Full-strength frontier LLMs** can give thorough, extensive answers, but they are designed around text—having long answers read aloud requires extra friction, and they aren't built for natural, real-time spoken conversation.
 
-Deep Voice bridges those two worlds: a real-time, long-form voice conversation with a capable model that is happy to speak at length without trying to wrap up in a single sentence. It is built for listening—such as while walking or travelling—while still letting you interrupt naturally to pause, ask a follow-up, or change topics without losing your place.
+Long Voice bridges those two worlds: a real-time, long-form voice conversation with a capable model that is happy to speak at length without trying to wrap up in a single sentence. It is built for listening—such as while walking or travelling—while still letting you interrupt naturally to pause, ask a follow-up, or change topics without losing your place.
 
 ## Quick start
 
@@ -115,7 +115,7 @@ All configuration is via environment variables; see [.env.example](.env.example)
 
 ## Deployment
 
-Deep Voice is a single Node process (HTTP + WebSocket) with in-memory state. Run **one instance** (sessions are not shared between processes) behind an HTTPS-terminating proxy or platform (Fly.io, Render, Railway, a VM with Caddy/nginx, etc.).
+Long Voice is a single Node process (HTTP + WebSocket) with in-memory state. Run **one instance** (sessions are not shared between processes) behind an HTTPS-terminating proxy or platform (Fly.io, Render, Railway, a VM with Caddy/nginx, etc.).
 
 ```bash
 npm ci

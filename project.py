@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single entry point for Deep Voice.
+"""Single entry point for Long Voice.
 
     ./project.py web            # real providers (keys from .env)
     ./project.py web --mock     # fake STT/LLM/TTS, no keys needed
@@ -60,7 +60,7 @@ def cmd_web(args: argparse.Namespace) -> None:
     if args.port and port_in_use(port):
         sys.exit(f"Port {port} is already in use.")
     mode = "mock providers" if args.mock else "real providers"
-    print(f"Deep Voice ({mode}): open {UI_URL}  (backend on port {port})", flush=True)
+    print(f"Long Voice ({mode}): open {UI_URL}  (backend on port {port})", flush=True)
     # Both the server and Vite's proxy read PORT, so they agree on the backend port.
     env = {"PORT": str(port)}
     if args.mock:
@@ -79,7 +79,7 @@ def cmd_test_live(_: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="project.py", description="Deep Voice tasks")
+    parser = argparse.ArgumentParser(prog="project.py", description="Long Voice tasks")
     sub = parser.add_subparsers(dest="command", required=True)
 
     web = sub.add_parser("web", help="start the web app (backend + UI dev server)")

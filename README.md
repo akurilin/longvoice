@@ -24,6 +24,7 @@ Requires Node.js 20.11+ (developed on Node 24) and Python 3 for the `project.py`
 |---|---|
 | `./project.py web` | Start the app with real providers (keys from `.env`) |
 | `./project.py web --mock` | Start the app with fake providers, no keys needed |
+| `./project.py stop` | Stop all running web instances of this project |
 | `./project.py test` | Mocked unit + integration tests |
 | `./project.py test-live` | Paid end-to-end smoke test against the real providers |
 

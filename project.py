@@ -3,6 +3,7 @@
 
     ./project.py web            # real providers (keys from .env)
     ./project.py web --mock     # fake STT/LLM/TTS, no keys needed
+    ./project.py stop           # stop all running web instances of this project
     ./project.py test           # mocked unit + integration tests
     ./project.py test-live      # paid end-to-end smoke test against real providers
 
@@ -15,15 +16,28 @@ from __future__ import annotations  # allow `dict[str, str] | None` on older Pyt
 
 import argparse
 import os
+import re
+import signal
 import socket
 import subprocess
 import sys
+import time
+from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_BACKEND_PORT = 8787
 PORT_SEARCH_RANGE = 50
 UI_URL = "http://localhost:5173"
+
+WEB_CMD_PATTERNS = (
+    re.compile(r"(?:^|[ /])npm(?:\.cmd)?\s+(?:run\s+(?:dev(?::server|:client)?|start)|start)(?:\s|$)"),
+    re.compile(r"(?:^|[ /])concurrently\b.*\bdev:(?:server|client)\b"),
+    re.compile(r"\bserver/index\.ts\b"),
+    re.compile(r"(?:^|[ /])vite(?:\.js)?(?:\s|$)"),
+    re.compile(r"(?:^|[ /])esbuild(?:\s|$)"),
+    re.compile(r"\bproject\.py\s+web(?:\s|$)"),
+)
 
 
 def port_in_use(port: int) -> bool:
@@ -68,6 +82,177 @@ def cmd_web(args: argparse.Namespace) -> None:
     run_npm("dev", env)
 
 
+def list_processes() -> dict[int, tuple[int, str]]:
+    """Return {pid: (ppid, command)} for all visible processes."""
+    res = subprocess.run(
+        ["ps", "-axo", "pid=,ppid=,command="],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    procs: dict[int, tuple[int, str]] = {}
+    for line in res.stdout.splitlines():
+        parts = line.strip().split(None, 2)
+        if len(parts) < 3:
+            continue
+        try:
+            pid, ppid = int(parts[0]), int(parts[1])
+        except ValueError:
+            continue
+        procs[pid] = (ppid, parts[2])
+    return procs
+
+
+def process_cwds(pids: list[int]) -> dict[int, Path]:
+    """Best-effort working directory lookup for a small set of PIDs."""
+    cwds: dict[int, Path] = {}
+    if not pids:
+        return cwds
+    if Path("/proc").is_dir():
+        for pid in pids:
+            try:
+                cwds[pid] = Path(f"/proc/{pid}/cwd").resolve()
+            except OSError:
+                pass
+        return cwds
+    res = subprocess.run(
+        ["lsof", "-a", "-p", ",".join(str(p) for p in pids), "-d", "cwd", "-Fn"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    current_pid: int | None = None
+    for line in res.stdout.splitlines():
+        if line.startswith("p"):
+            try:
+                current_pid = int(line[1:])
+            except ValueError:
+                current_pid = None
+        elif line.startswith("n") and current_pid is not None:
+            try:
+                cwds[current_pid] = Path(line[1:]).resolve()
+            except OSError:
+                pass
+    return cwds
+
+
+def path_in_cmd(root: Path, cmd: str) -> bool:
+    """True if `root` appears as a full path segment in `cmd` (not a prefix of a sibling dir)."""
+    s = str(root)
+    idx = cmd.find(s)
+    while idx != -1:
+        end = idx + len(s)
+        if end == len(cmd) or cmd[end] in ("/", " ", "\t", '"', "'", ":"):
+            return True
+        idx = cmd.find(s, idx + 1)
+    return False
+
+
+def is_web_command(cmd: str) -> bool:
+    return any(p.search(cmd) for p in WEB_CMD_PATTERNS)
+
+
+def find_web_pids() -> list[int]:
+    """Find all running web/dev server processes belonging to this project."""
+    procs = list_processes()
+
+    # Never touch this script or any of its ancestor processes (e.g. the user's shell).
+    protected: set[int] = set()
+    cur = os.getpid()
+    while cur > 1 and cur not in protected:
+        protected.add(cur)
+        parent = procs.get(cur)
+        cur = parent[0] if parent else 0
+
+    candidates = [pid for pid, (_, cmd) in procs.items() if pid not in protected and is_web_command(cmd)]
+    if not candidates:
+        return []
+
+    need_cwd = [pid for pid in candidates if not path_in_cmd(ROOT, procs[pid][1])]
+    cwds = process_cwds(need_cwd)
+
+    matched: set[int] = set()
+    for pid in candidates:
+        if path_in_cmd(ROOT, procs[pid][1]):
+            matched.add(pid)
+            continue
+        cwd = cwds.get(pid)
+        if cwd is not None and (cwd == ROOT or ROOT in cwd.parents):
+            matched.add(pid)
+
+    if not matched:
+        return []
+
+    # Include any child processes spawned by matched web processes.
+    children: dict[int, list[int]] = defaultdict(list)
+    for pid, (ppid, _) in procs.items():
+        children[ppid].append(pid)
+
+    stack = list(matched)
+    while stack:
+        pid = stack.pop()
+        for child in children.get(pid, ()):
+            if child not in matched and child not in protected:
+                matched.add(child)
+                stack.append(child)
+
+    return sorted(matched)
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def cmd_stop(_: argparse.Namespace) -> None:
+    pids = find_web_pids()
+    if not pids:
+        print("No running Long Voice web instances found.")
+        return
+
+    signaled: list[int] = []
+    denied: list[int] = []
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+            signaled.append(pid)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            denied.append(pid)
+
+    deadline = time.monotonic() + 3.0
+    alive = [pid for pid in signaled if pid_alive(pid)]
+    while alive and time.monotonic() < deadline:
+        time.sleep(0.1)
+        alive = [pid for pid in alive if pid_alive(pid)]
+
+    force_killed = 0
+    for pid in alive:
+        try:
+            os.kill(pid, signal.SIGKILL)
+            force_killed += 1
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            denied.append(pid)
+
+    if force_killed:
+        time.sleep(0.1)
+
+    stopped = len(signaled) - len([p for p in signaled if pid_alive(p)])
+    noun = "process" if stopped == 1 else "processes"
+    extra = f" ({force_killed} force-killed)" if force_killed else ""
+    print(f"Stopped {stopped} Long Voice {noun}{extra}.")
+    if denied:
+        sys.exit(f"Could not stop PID(s) due to permissions: {', '.join(str(p) for p in sorted(set(denied)))}")
+
+
 def cmd_test(_: argparse.Namespace) -> None:
     ensure_dependencies()
     run_npm("test")
@@ -87,6 +272,7 @@ def main() -> None:
     web.add_argument("--port", type=int, help=f"backend port (default: first free from {DEFAULT_BACKEND_PORT})")
     web.set_defaults(func=cmd_web)
 
+    sub.add_parser("stop", help="stop all running web instances of this project").set_defaults(func=cmd_stop)
     sub.add_parser("test", help="run the mocked test suite").set_defaults(func=cmd_test)
     sub.add_parser("test-live", help="run the paid end-to-end smoke test").set_defaults(func=cmd_test_live)
 

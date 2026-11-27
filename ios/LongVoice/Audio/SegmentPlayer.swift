@@ -206,7 +206,10 @@ final class SegmentPlayer {
 
     private func engineDidRebuild() {
         guard let item = current else { return }
-        if held || !playing {
+        // Key off `held`, not `playing`: a schedule that found the engine stopped (e.g. voice
+        // processing restarting it right after Live Voice turns on) leaves `playing` false even
+        // though the listener wants audio, and this restart is the chance to start it.
+        if held {
             needsReschedule = true
         } else {
             schedule(item, from: item.lastFrame)

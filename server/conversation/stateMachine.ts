@@ -19,7 +19,7 @@ export interface MachineContext {
 export type MachineEvent =
   /** Microphone session started. */
   | { type: "MIC_ON" }
-  /** Microphone session ended (End button / disconnect). Cancels everything. */
+  /** Microphone turned off ("End live"). Only stops listening; an answer in progress keeps going. */
   | { type: "MIC_OFF" }
   /** A user turn was submitted to the LLM. */
   | { type: "TURN_SUBMITTED" }
@@ -81,6 +81,8 @@ function nextState(ctx: MachineContext, event: MachineEvent): MachineContext | n
       return to(ctx, s === "idle" ? "listening" : s, { micActive: true });
 
     case "MIC_OFF":
+      // Busy and error states carry on (their resting state becomes idle); only listening goes idle.
+      if (BUSY.includes(s) || s === "error") return to(ctx, s, { micActive: false });
       return to(ctx, "idle", { micActive: false });
 
     case "TURN_SUBMITTED":

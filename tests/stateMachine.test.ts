@@ -91,10 +91,13 @@ describe("conversation state machine", () => {
     expect(run(failed, { type: "DISMISS_ERROR" }).state).toBe("listening");
   });
 
-  it("MIC_OFF always returns to idle", () => {
-    for (const state of ["listening", "processing", "speaking", "paused", "error"] as const) {
-      expect(run({ state, micActive: true }, { type: "MIC_OFF" })).toMatchObject({ state: "idle", micActive: false });
+  it("MIC_OFF stops listening but lets an answer in progress carry on", () => {
+    expect(run({ state: "listening", micActive: true }, { type: "MIC_OFF" })).toMatchObject({ state: "idle", micActive: false });
+    for (const state of ["processing", "generating", "speaking", "paused", "error"] as const) {
+      expect(run({ state, micActive: true }, { type: "MIC_OFF" })).toMatchObject({ state, micActive: false });
     }
+    // When the answer then finishes, it rests in idle rather than listening.
+    expect(run({ state: "speaking", micActive: false }, { type: "RESPONSE_FINISHED" }).state).toBe("idle");
   });
 
   it("allows a new turn from a busy state (redirect / clarification)", () => {

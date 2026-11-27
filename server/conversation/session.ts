@@ -300,17 +300,24 @@ export class Session {
     }
   }
 
+  /**
+   * "End live": stop listening, nothing more. An answer being written or read
+   * keeps going and Pause/Stop still control it. (This used to cancel the
+   * answer too, leaving it "Stopped" with no way to resume.)
+   */
   private endSession(): void {
-    this.activity = null;
-    if (this.active) this.cancelRun(this.active);
-    if (this.suspended) this.cancelRun(this.suspended);
     this.closeStt();
-    this.clearInterruptTimer();
     this.finals = [];
-    this.pendingRetry = undefined;
-    this.newEpoch(null, false);
+    this.send({ type: "partial_transcript", text: "" });
+    // A half-heard interruption can't finish without the mic: carry on as if it was noise.
+    if (this.ctx.state === "interrupted" && !this.utteranceInFlight) this.resolveIgnoredInterruption();
+    // A speech-recognition error is moot once the mic is off.
+    if (this.pendingRetry?.kind === "stt") {
+      this.pendingRetry = undefined;
+      this.send({ type: "error_cleared" });
+      this.dispatch({ type: "DISMISS_ERROR" });
+    }
     this.dispatch({ type: "MIC_OFF" });
-    this.send({ type: "error_cleared" });
   }
 
   private onPartial(text: string): void {
@@ -952,6 +959,7 @@ export class Session {
 
   private expire(): void {
     log(this.id, "session_expired", {});
+    this.stopAll();
     this.endSession();
     this.send({
       type: "error",

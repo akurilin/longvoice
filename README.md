@@ -57,4 +57,4 @@ Headphones work best, so it doesn't hear itself talking.
 
 ## Want the details?
 
-How it's built, configured, tested and deployed: [developer guide](docs/DEVELOPER_GUIDE.md). Known rough edges: [limitations](docs/KNOWN_LIMITATIONS.md).
+How it works, in pictures: [architecture](docs/ARCHITECTURE.md). How it's configured, tested and deployed: [developer guide](docs/DEVELOPER_GUIDE.md). Known rough edges: [limitations](docs/KNOWN_LIMITATIONS.md).

@@ -1,6 +1,6 @@
 # Developer guide
 
-How Long Voice is built, configured, tested and deployed. For what it is and how to try it, see the [README](../README.md).
+How Long Voice is built, configured, tested and deployed. For what it is and how to try it, see the [README](../README.md). For diagrams of the whole system, see [architecture](ARCHITECTURE.md).
 
 ## Commands
 

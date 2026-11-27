@@ -22,7 +22,7 @@ export type ResponseDepth = "brief" | "standard" | "deep" | "extended";
 
 export type ReasoningEffortSetting = "default" | "none" | "low" | "medium" | "high" | "xhigh";
 
-export const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
+export const PLAYBACK_SPEEDS = [1, 1.5, 2, 2.5, 3] as const;
 export type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number];
 
 export interface SessionSettings {

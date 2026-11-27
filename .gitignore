@@ -1,6 +1,33 @@
-node_modules
-dist
+# Dependencies
+node_modules/
+
+# Build output and tool caches
+dist/
+*.tsbuildinfo
+.vite/
+.cache/
+
+# Test output (live smoke-test transcripts and audio, coverage)
+test-results/
+coverage/
+
+# Secrets: real keys live in .env (and any .env.local / .env.production variants).
+# Only the template is tracked.
 .env
-.DS_Store
+.env.*
+!.env.example
+
+# Logs
 *.log
-test-results
+logs/
+
+# Claude Code personal settings (shared project config like launch.json stays tracked)
+.claude/settings.local.json
+
+# Editors and OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

@@ -124,18 +124,25 @@ function mergeShort(pieces: string[], minChars: number): { segments: string[]; c
   return { segments, carry };
 }
 
-/** Strip markdown and other formatting that sounds unnatural when spoken. */
+/** Strip markdown, inline web citations, and other formatting that sounds unnatural when spoken. */
 export function cleanForSpeech(text: string): string {
   return text
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    // Parenthesized markdown link citations from web search, e.g. " ([nature.com](https://...))"
+    .replace(/\(\s*\[[^\]]+\]\(https?:\/\/[^)]+\)(?:\s*[,;]\s*\[[^\]]+\]\(https?:\/\/[^)]+\))*\s*\)/gi, "")
+    // Standalone markdown links whose label is a domain or URL, e.g. "[arxiv.org](https://...)"
+    .replace(/\[(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\]]*)?\]\(https?:\/\/[^)]+\)/gi, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\[\d+(?:\s*,\s*\d+)*\]/g, "")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
     .replace(/^\s*[-*•]\s+/gm, "")
     .replace(/^\s*\d+[.)]\s+/gm, "")
     .replace(/\*\*|__|\*|~~/g, "")
     .replace(/\|/g, " ")
+    .replace(/\s+([.,!?;:])/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
 }

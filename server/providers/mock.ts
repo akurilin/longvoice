@@ -37,6 +37,12 @@ export class MockLlm implements LlmProvider {
   readonly name = "mock";
   async *stream(req: LlmRequest): AsyncIterable<string> {
     const last = req.input[req.input.length - 1]?.content ?? "";
+    if (req.webSearch && /\b(search|recent|latest|today|news|current|solved)\b/i.test(last)) {
+      req.onActivity?.("searching");
+      await sleep(350, req.signal);
+      req.onActivity?.(null);
+      req.onSource?.({ url: "https://example.com/mock-source", title: "Mock Web Source" });
+    }
     await sleep(600, req.signal);
     const intro = `You asked: ${last.replace(/[.?!]+$/, "")}. `;
     const isFollowUp = /follow-up/.test(req.instructions);

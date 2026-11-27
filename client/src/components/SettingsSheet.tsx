@@ -145,6 +145,19 @@ export function SettingsSheet() {
 
           <label className="flex min-h-12 items-center justify-between gap-4">
             <span>
+              <span className="block text-sm font-medium">Web search</span>
+              <span className="block text-xs text-faint">Let the model search the web for recent developments and current facts.</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={settings.webSearch}
+              onChange={(e) => set({ webSearch: e.target.checked })}
+              className="h-6 w-6 accent-[var(--color-amber)]"
+            />
+          </label>
+
+          <label className="flex min-h-12 items-center justify-between gap-4">
+            <span>
               <span className="block text-sm font-medium">Show transcript</span>
               <span className="block text-xs text-faint">Hide it to keep the screen calm while listening.</span>
             </span>

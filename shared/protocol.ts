@@ -11,6 +11,13 @@ export type SessionState =
   | "interrupted"
   | "error";
 
+export type SessionActivity = "searching";
+
+export interface SourceCitation {
+  url: string;
+  title?: string;
+}
+
 export type ResponseDepth = "brief" | "standard" | "deep" | "extended";
 
 export type ReasoningEffortSetting = "default" | "none" | "low" | "medium" | "high" | "xhigh";
@@ -25,6 +32,7 @@ export interface SessionSettings {
   depth: ResponseDepth;
   playbackSpeed: PlaybackSpeed;
   showTranscript: boolean;
+  webSearch: boolean;
 }
 
 export type MessageStatus =
@@ -46,6 +54,8 @@ export interface ConversationMessage {
   text: string;
   /** For assistant messages: the portion the user has actually heard. */
   heardText?: string;
+  /** Web sources cited or consulted for this assistant message. */
+  sources?: SourceCitation[];
   status: MessageStatus;
   responseId?: string;
   kind?: "answer" | "clarification";
@@ -162,6 +172,7 @@ export interface SegmentHeader {
 export interface SessionSnapshot {
   id: string;
   state: SessionState;
+  activity?: SessionActivity | null;
   messages: ConversationMessage[];
   settings: SessionSettings;
   epoch: number;
@@ -171,7 +182,7 @@ export interface SessionSnapshot {
 
 export type ServerMessage =
   | { type: "session"; session: SessionSnapshot; config: ClientConfig; restored: boolean }
-  | { type: "state"; state: SessionState; hasSuspended: boolean }
+  | { type: "state"; state: SessionState; hasSuspended: boolean; activity?: SessionActivity | null }
   | { type: "partial_transcript"; text: string }
   | { type: "message"; message: ConversationMessage }
   | { type: "message_removed"; id: string }

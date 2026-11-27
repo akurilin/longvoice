@@ -28,7 +28,7 @@ export function createProviders(config: AppConfig): Providers {
       minTurnSilenceMs: config.sttMinTurnSilenceMs,
       maxTurnSilenceMs: config.sttMaxTurnSilenceMs,
     }),
-    llm: new OpenAiLlm(config.openaiApiKey!, config.openaiBaseUrl, config.llmIdleTimeoutMs),
+    llm: new OpenAiLlm(config.openaiApiKey!, config.openaiBaseUrl, config.llmIdleTimeoutMs, config.llmWebSearchContextSize),
     tts: new ElevenLabsTts({
       apiKey: config.elevenlabsApiKey!,
       modelId: config.elevenlabsModelId,

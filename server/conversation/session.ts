@@ -7,6 +7,7 @@ import type {
   ErrorInfo,
   PlaybackReport,
   ServerMessage,
+  SessionActivity,
   SessionSettings,
   SessionSnapshot,
   SessionState,
@@ -60,6 +61,7 @@ export class Session {
   epoch = 0;
 
   private ctx: MachineContext = { state: "idle", micActive: false };
+  private activity: SessionActivity | null = null;
   private transport?: Transport;
   private stt?: SttStream;
   private sttOpening?: Promise<void>;
@@ -173,6 +175,7 @@ export class Session {
     return {
       id: this.id,
       state: this.ctx.state,
+      activity: this.activity,
       messages: this.messages,
       settings: this.settings,
       epoch: this.epoch,
@@ -296,6 +299,7 @@ export class Session {
   }
 
   private endSession(): void {
+    this.activity = null;
     if (this.active) this.cancelRun(this.active);
     if (this.suspended) this.cancelRun(this.suspended);
     this.closeStt();
@@ -513,6 +517,7 @@ export class Session {
   /** Abandon everything in progress (Stop button, "stop" command). */
   private stopAll(): void {
     this.clearInterruptTimer();
+    this.activity = null;
     if (this.active) this.cancelRun(this.active);
     if (this.suspended) this.cancelRun(this.suspended);
     this.pendingRetry = undefined;
@@ -577,7 +582,10 @@ export class Session {
     this.updateMessage(run, { status: "suspended", heardText: run.heardText() });
     run.prepareResume(true);
     run.suspended = true;
-    if (this.active === run) this.active = undefined;
+    if (this.active === run) {
+      this.active = undefined;
+      this.activity = null;
+    }
     this.suspended = run;
     // LLM generation continues in the background so the full answer is preserved.
   }
@@ -617,7 +625,10 @@ export class Session {
     } else {
       this.updateMessage(run, { status: "interrupted", heardText: run.heardText() });
     }
-    if (this.active === run) this.active = undefined;
+    if (this.active === run) {
+      this.active = undefined;
+      this.activity = null;
+    }
     if (this.suspended === run) {
       this.suspended = undefined;
     }
@@ -644,7 +655,8 @@ export class Session {
     }
     const idx = this.messages.findIndex((m) => m.id === run.assistantMessageId);
     const history = idx === -1 ? this.messages : this.messages.slice(0, mode === "continue" ? idx + 1 : idx);
-    let instructions = systemInstructions(this.settings.depth);
+    const today = new Date(this.now()).toISOString().slice(0, 10);
+    let instructions = systemInstructions(this.settings.depth, { webSearch: this.settings.webSearch, today });
     if (run.kind === "clarification") instructions += `\n\n${CLARIFICATION_NOTE}`;
     if (mode === "continue") instructions += `\n\n${CONTINUATION_NOTE}`;
 
@@ -658,6 +670,13 @@ export class Session {
         input: buildContext(history, mode === "continue" ? { continueMessageId: run.assistantMessageId } : {}),
         reasoningEffort: this.settings.reasoningEffort,
         maxOutputTokens: this.deps.config.llmMaxOutputTokens,
+        webSearch: this.settings.webSearch,
+        onActivity: (a) => {
+          if (run === this.active && !run.cancelled) this.setActivity(a);
+        },
+        onSource: (source) => {
+          if (!run.cancelled && run.addSource(source)) this.scheduleMessageUpdate(run);
+        },
         signal: run.llmAbort.signal,
       });
       for await (const delta of stream) {
@@ -704,12 +723,16 @@ export class Session {
       }
     } finally {
       run.generating = false;
+      if (run === this.active) this.setActivity(null);
     }
   }
 
   private finishActive(run: ResponseRun): void {
     this.updateMessage(run, { status: "complete", heardText: run.text });
-    if (this.active === run) this.active = undefined;
+    if (this.active === run) {
+      this.active = undefined;
+      this.activity = null;
+    }
     this.clearInterruptTimer();
     log(this.id, "response_complete", { kind: run.kind, segments: run.segments.length, chars: run.text.length });
     this.dispatch({ type: "RESPONSE_FINISHED" });
@@ -825,10 +848,12 @@ export class Session {
           this.send({ type: "metrics", metrics: run.metrics });
         }
         if (this.ctx.state === "generating") this.dispatch({ type: "AUDIO_STARTED" });
+        this.scheduleMessageUpdate(run);
         break;
       case "progress":
         seg.status = "playing";
         seg.playedOffsetMs = r.offsetMs;
+        this.scheduleMessageUpdate(run);
         break;
       case "ended":
       case "error":
@@ -870,6 +895,7 @@ export class Session {
   private fail(info: ErrorInfo, retry: RetryAction): void {
     if (this.ctx.state !== "error") this.stateBeforeError = this.ctx.state;
     this.pendingRetry = retry;
+    this.activity = null;
     this.clearInterruptTimer();
     this.holdClient();
     this.dispatch({ type: "FAIL" });
@@ -946,6 +972,7 @@ export class Session {
     if (patch.depth && ["brief", "standard", "deep", "extended"].includes(patch.depth)) s.depth = patch.depth;
     if (patch.playbackSpeed && (PLAYBACK_SPEEDS as readonly number[]).includes(patch.playbackSpeed)) s.playbackSpeed = patch.playbackSpeed;
     if (typeof patch.showTranscript === "boolean") s.showTranscript = patch.showTranscript;
+    if (typeof patch.webSearch === "boolean") s.webSearch = patch.webSearch;
     this.settings = s;
     if (echo) this.send({ type: "settings", settings: s });
     this.pump();
@@ -962,8 +989,14 @@ export class Session {
     return true;
   }
 
+  private setActivity(next: SessionActivity | null): void {
+    if (this.activity === next) return;
+    this.activity = next;
+    this.sendState();
+  }
+
   private sendState(): void {
-    this.send({ type: "state", state: this.ctx.state, hasSuspended: !!this.suspended });
+    this.send({ type: "state", state: this.ctx.state, hasSuspended: !!this.suspended, activity: this.activity });
   }
 
   private newEpoch(responseId: string | null, paused: boolean): void {
@@ -997,6 +1030,7 @@ export class Session {
     clearTimeout(this.messageTimers.get(msg.id));
     this.messageTimers.delete(msg.id);
     msg.text = run.text;
+    if (run.sources.length) msg.sources = run.sources.map((s) => ({ ...s }));
     if (msg.status === "streaming" || msg.status === "failed") msg.heardText = run.heardText();
     Object.assign(msg, patch);
     this.send({ type: "message", message: msg });

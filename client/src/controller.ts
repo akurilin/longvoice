@@ -231,6 +231,7 @@ class Controller {
           config: m.config,
           settings: m.session.settings,
           state: m.session.state,
+          activity: m.session.activity ?? null,
           hasSuspended: m.session.hasSuspended,
           ...(keepLocal ? { messages: m.session.messages } : {}),
         });
@@ -239,7 +240,7 @@ class Controller {
         break;
       }
       case "state":
-        useApp.setState({ state: m.state, hasSuspended: m.hasSuspended });
+        useApp.setState({ state: m.state, activity: m.activity ?? null, hasSuspended: m.hasSuspended });
         break;
       case "partial_transcript":
         useApp.setState({ partial: m.text });

@@ -396,4 +396,51 @@ describe("session pipeline (mocked providers)", () => {
     await waitFor(() => client2.playable().length > 0);
     expect(client2.playable()[0].segmentId).toBe(h.session.active!.segments[1].id);
   });
+
+  it("enables web search by default, reports searching activity, attaches sources, and strips citations from TTS", async () => {
+    const h = await createHarness();
+    h.llm.queue({
+      search: true,
+      sources: [{ url: "https://www.nature.com/articles/example?utm_source=openai", title: "Nature News" }],
+      deltas: [
+        "Mathematicians announced a major breakthrough recently ([nature.com](https://www.nature.com/articles/example?utm_source=openai)). ",
+        "The proof is currently undergoing peer review. ",
+      ],
+    });
+    await h.session.handleMessage({ type: "text_input", text: "Was it recently solved?" });
+    await waitFor(() => h.client.playable().length > 0, 2000, "audio ready");
+    await h.playAll();
+    await waitFor(() => messages(h)[1]?.status === "complete", 2000, "complete");
+
+    expect(h.llm.requests[0].webSearch).toBe(true);
+    expect(h.llm.requests[0].instructions).toContain("web search available");
+    const stateEvents = h.client.json.filter((m) => m.type === "state");
+    expect(stateEvents.some((m) => "activity" in m && m.activity === "searching")).toBe(true);
+    expect(stateEvents.at(-1)).toMatchObject({ activity: null });
+    expect(messages(h)[1].sources).toEqual([{ url: "https://www.nature.com/articles/example", title: "Nature News" }]);
+    // Spoken TTS text must not include markdown URLs or domain citations.
+    for (const r of h.tts.requests) expect(r.text).not.toMatch(/nature\.com|https?:\/\//);
+
+    // Turning web search off in settings disables it on the next turn.
+    await h.session.handleMessage({ type: "update_settings", settings: { webSearch: false } });
+    await h.session.handleMessage({ type: "text_input", text: "Follow-up without search" });
+    await waitFor(() => h.llm.requests.length === 2, 1000);
+    expect(h.llm.requests[1].webSearch).toBe(false);
+    expect(h.llm.requests[1].instructions).not.toContain("web search available");
+  });
+
+  it("accepts playback speeds up to 3x and scales TTS lookahead buffer accordingly", async () => {
+    const h = await createHarness({ config: { audioBufferAheadMs: 4000 } });
+    await h.session.handleMessage({ type: "update_settings", settings: { playbackSpeed: 2.5 } });
+    expect(h.session.settings.playbackSpeed).toBe(2.5);
+    await h.session.handleMessage({ type: "update_settings", settings: { playbackSpeed: 3 } });
+    expect(h.session.settings.playbackSpeed).toBe(3);
+
+    h.llm.queue({ deltas: [...ANSWER, ...ANSWER] });
+    await h.session.handleMessage({ type: "text_input", text: "Explain fast" });
+    await waitFor(() => !h.session.active?.generating, 2000, "generation done");
+    await tick(30);
+    // At 3x speed, target buffer is 12,000 ms (3 * 4,000 ms) so TTS stays ahead of faster playback.
+    expect(h.session.active!.bufferedAheadMs()).toBeGreaterThanOrEqual(12000);
+  });
 });

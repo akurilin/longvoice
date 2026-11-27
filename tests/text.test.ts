@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { heuristicIntent, isBackchannel, isLikelyEcho, isSubstantive, matchCommand } from "../server/conversation/intents";
-import { buildContext } from "../server/conversation/prompts";
+import { buildContext, systemInstructions } from "../server/conversation/prompts";
 import { ResponseRun } from "../server/conversation/responseRun";
 import { cleanForSpeech, SentenceSegmenter } from "../server/conversation/segmenter";
 import { WindowCounter } from "../server/limits";
@@ -55,6 +55,25 @@ describe("SentenceSegmenter", () => {
     expect(cleanForSpeech("## Heading\n- **Bold** item with `code` and [a link](http://x)")).toBe(
       "Heading Bold item with code and a link",
     );
+  });
+
+  it("strips web search inline citations and bare URLs for speech", () => {
+    expect(
+      cleanForSpeech(
+        "The result was announced in 2026 ([nature.com](https://www.nature.com/articles/1?utm_source=openai), [Reuters](https://reuters.com/x)). See [arxiv.org](https://arxiv.org/abs/2601.0001) and https://example.com/news [1, 2].",
+      ),
+    ).toBe("The result was announced in 2026. See and.");
+  });
+});
+
+describe("systemInstructions", () => {
+  it("includes date and web search guidance when enabled", () => {
+    const on = systemInstructions("deep", { webSearch: true, today: "2026-11-27" });
+    expect(on).toContain("Today's date is 2026-11-27.");
+    expect(on).toContain("web search available");
+    const off = systemInstructions("deep", { webSearch: false, today: "2026-11-27" });
+    expect(off).toContain("Today's date is 2026-11-27.");
+    expect(off).not.toContain("web search available");
   });
 });
 
@@ -153,6 +172,15 @@ describe("ResponseRun", () => {
     expect(run.resumeFrom).toEqual({ index: 1, offsetMs: 0 });
     expect(b.status).toBe("ready");
     expect(b.sentEpoch).toBeUndefined();
+  });
+
+  it("normalizes and deduplicates web sources", () => {
+    const run = new ResponseRun("answer", "u", "a", 0);
+    expect(run.addSource({ url: "javascript:alert(1)" })).toBe(false);
+    expect(run.addSource({ url: "https://example.com/proof?utm_source=openai&ref=1" })).toBe(true);
+    expect(run.addSource({ url: "https://example.com/proof?ref=1", title: "Proof announcement" })).toBe(true);
+    expect(run.addSource({ url: "https://example.com/proof?ref=1", title: "Duplicate" })).toBe(false);
+    expect(run.sources).toEqual([{ url: "https://example.com/proof?ref=1", title: "Proof announcement" }]);
   });
 });
 

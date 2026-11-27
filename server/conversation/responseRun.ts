@@ -1,6 +1,17 @@
 import { randomUUID } from "node:crypto";
-import type { AudioSegment, ResponseState, TurnMetrics } from "../../shared/protocol";
+import type { AudioSegment, ResponseState, SourceCitation, TurnMetrics } from "../../shared/protocol";
 import { SentenceSegmenter } from "./segmenter";
+
+function normalizeSourceUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.searchParams.get("utm_source") === "openai") u.searchParams.delete("utm_source");
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Internal segment record. Tracks the four distinct stages the spec requires:
@@ -30,6 +41,7 @@ export class ResponseRun {
   readonly metrics: TurnMetrics;
 
   text = "";
+  sources: SourceCitation[] = [];
   generationComplete = false;
   generating = false;
   generationError?: Error;
@@ -50,6 +62,22 @@ export class ResponseRun {
     readonly turnEndedAt: number,
   ) {
     this.metrics = { responseId: this.id };
+  }
+
+  addSource(source: SourceCitation): boolean {
+    const url = normalizeSourceUrl(source.url);
+    if (!url) return false;
+    const title = source.title?.trim() || undefined;
+    const existing = this.sources.find((s) => s.url === url);
+    if (existing) {
+      if (!existing.title && title) {
+        existing.title = title;
+        return true;
+      }
+      return false;
+    }
+    this.sources.push(title ? { url, title } : { url });
+    return true;
   }
 
   addSegments(texts: string[]): SegmentRecord[] {

@@ -1,4 +1,4 @@
-import type { ClientConfig, ConversationMessage, ErrorInfo, SessionSettings, SessionState, TurnMetrics } from "@shared/protocol";
+import type { ClientConfig, ConversationMessage, ErrorInfo, SessionActivity, SessionSettings, SessionState, TurnMetrics } from "@shared/protocol";
 import { create } from "zustand";
 import type { ConnectionStatus } from "./lib/socket";
 
@@ -13,6 +13,7 @@ export interface ClientError {
 export interface AppState {
   connection: ConnectionStatus;
   state: SessionState;
+  activity: SessionActivity | null;
   hasSuspended: boolean;
   micOn: boolean;
   messages: ConversationMessage[];
@@ -29,6 +30,7 @@ export interface AppState {
 export const useApp = create<AppState>(() => ({
   connection: "connecting",
   state: "idle",
+  activity: null,
   hasSuspended: false,
   micOn: false,
   messages: [],

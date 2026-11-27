@@ -18,6 +18,12 @@ function turnMode(v: string): AssemblyAiTurnMode {
   if ((TURN_MODES as readonly string[]).includes(v)) return v as AssemblyAiTurnMode;
   throw new Error(`STT_TURN_MODE must be one of ${TURN_MODES.join(", ")} (got "${v}")`);
 }
+export type WebSearchContextSize = "low" | "medium" | "high";
+const SEARCH_CONTEXT_SIZES: readonly WebSearchContextSize[] = ["low", "medium", "high"];
+function searchContextSize(v: string): WebSearchContextSize {
+  if ((SEARCH_CONTEXT_SIZES as readonly string[]).includes(v)) return v as WebSearchContextSize;
+  throw new Error(`LLM_WEB_SEARCH_CONTEXT_SIZE must be one of ${SEARCH_CONTEXT_SIZES.join(", ")} (got "${v}")`);
+}
 function bool(name: string, fallback: boolean): boolean {
   const v = process.env[name]?.trim().toLowerCase();
   if (!v) return fallback;
@@ -42,6 +48,7 @@ export interface AppConfig {
   classifierModel: string;
   llmMaxOutputTokens: number;
   llmIdleTimeoutMs: number;
+  llmWebSearchContextSize: WebSearchContextSize;
 
   assemblyaiApiKey?: string;
   assemblyaiSpeechModel: string;
@@ -93,6 +100,7 @@ export function loadConfig(): AppConfig {
     classifierModel: str("CLASSIFIER_MODEL", "gpt-5.4-mini"),
     llmMaxOutputTokens: num("LLM_MAX_OUTPUT_TOKENS", 16000),
     llmIdleTimeoutMs: num("LLM_IDLE_TIMEOUT_MS", 600_000),
+    llmWebSearchContextSize: searchContextSize(str("LLM_WEB_SEARCH_CONTEXT_SIZE", "medium")),
 
     assemblyaiApiKey: process.env.ASSEMBLYAI_API_KEY || undefined,
     assemblyaiSpeechModel: str("ASSEMBLYAI_SPEECH_MODEL", "assemblyai-stt-3-7-realtime-agent"),
@@ -127,6 +135,7 @@ export function loadConfig(): AppConfig {
       depth: str("DEFAULT_DEPTH", "deep") as ResponseDepth,
       playbackSpeed: 1,
       showTranscript: true,
+      webSearch: bool("LLM_WEB_SEARCH", true),
     },
   };
 }

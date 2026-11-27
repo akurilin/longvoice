@@ -54,7 +54,14 @@ export class FakeStt implements SttProvider {
   }
 }
 
-type Script = { deltas: string[]; delayMs?: number; failAfter?: number; hang?: boolean };
+type Script = {
+  deltas: string[];
+  delayMs?: number;
+  failAfter?: number;
+  hang?: boolean;
+  search?: boolean;
+  sources?: { url: string; title?: string }[];
+};
 
 export class ScriptedLlm implements LlmProvider {
   readonly name = "scripted";
@@ -69,6 +76,14 @@ export class ScriptedLlm implements LlmProvider {
   async *stream(req: LlmRequest): AsyncIterable<string> {
     this.requests.push(req);
     const script = this.scripts.shift() ?? this.fallback;
+    if (script.search) {
+      req.onActivity?.("searching");
+      await sleepAbortable(script.delayMs ?? 5, req.signal);
+      req.onActivity?.(null);
+    }
+    if (script.sources) {
+      for (const s of script.sources) req.onSource?.(s);
+    }
     let i = 0;
     for (const d of script.deltas) {
       if (script.failAfter !== undefined && i >= script.failAfter) throw new Error("model exploded");

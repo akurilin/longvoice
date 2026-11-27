@@ -1,4 +1,4 @@
-import type { ReasoningEffortSetting } from "../../shared/protocol";
+import type { ReasoningEffortSetting, SessionActivity, SourceCitation } from "../../shared/protocol";
 import type { InterruptionIntent } from "../conversation/intents";
 import type { LlmTurn } from "../conversation/prompts";
 
@@ -38,6 +38,12 @@ export interface LlmRequest {
   input: LlmTurn[];
   reasoningEffort: ReasoningEffortSetting;
   maxOutputTokens: number;
+  /** Enable hosted web search tool when supported by the provider. */
+  webSearch?: boolean;
+  /** Optional live status update (e.g. "searching" while a web search tool call runs). */
+  onActivity?: (activity: SessionActivity | null) => void;
+  /** Optional web source cited or consulted during generation. */
+  onSource?: (source: SourceCitation) => void;
   signal: AbortSignal;
 }
 

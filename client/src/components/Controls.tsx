@@ -57,14 +57,14 @@ export function Controls() {
           <button
             type="button"
             onClick={() => (micOn ? controller.endSession() : void controller.startSession())}
-            aria-label={micOn ? "End voice session" : "Start voice session"}
+            aria-label={micOn ? "End live voice session" : "Start live voice session"}
             className={`grid h-[76px] w-[76px] place-items-center rounded-full transition active:scale-95 ${
               micOn ? "border border-sage/50 bg-sage/15 text-sage" : "bg-amber text-ink shadow-[0_8px_30px_-6px_rgba(232,180,106,0.55)]"
             }`}
           >
-            <Icon name={micOn ? "micOff" : "mic"} className="h-8 w-8" />
+            <Icon name={micOn ? "close" : "liveVoice"} className={micOn ? "h-7 w-7" : "h-9 w-9"} />
           </button>
-          <span className="text-xs font-medium text-muted">{micOn ? "End" : "Start"}</span>
+          <span className="text-xs font-medium text-muted">{micOn ? "End live" : "Go live"}</span>
         </div>
         {pauseButton}
       </div>

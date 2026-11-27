@@ -12,9 +12,19 @@ const PATHS = {
   retry: "M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4",
 } as const;
 
-export type IconName = keyof typeof PATHS;
+export type IconName = keyof typeof PATHS | "liveVoice";
 
 export function Icon({ name, className = "h-6 w-6", filled = false }: { name: IconName; className?: string; filled?: boolean }) {
+  if (name === "liveVoice") {
+    return (
+      <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
+        <rect x="4" y="11.2" width="2.4" height="6.8" rx="1.2" />
+        <rect x="8.2" y="8.8" width="2.4" height="11.6" rx="1.2" />
+        <rect x="12.4" y="13.2" width="2.4" height="4.8" rx="1.2" />
+        <path d="M16.4 3.6C16.4 6.5 17.7 7.8 20.6 7.8C17.7 7.8 16.4 9.1 16.4 12C16.4 9.1 15.1 7.8 12.2 7.8C15.1 7.8 16.4 6.5 16.4 3.6Z" />
+      </svg>
+    );
+  }
   return (
     <svg
       viewBox="0 0 24 24"

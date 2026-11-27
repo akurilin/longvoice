@@ -12,7 +12,7 @@ function subtitle(s: ReturnType<typeof useApp.getState>): string {
   switch (s.state) {
     case "idle":
       if (s.hasSuspended) return "An earlier answer is on hold — tap Continue to resume it.";
-      return s.micOn ? "" : "Tap Start, then ask anything.";
+      return s.micOn ? "" : "Tap Go live, then speak naturally.";
     case "listening":
       return s.hasSuspended ? "An earlier answer is on hold — say “continue” to resume it." : "Ask a question. Take your time.";
     case "processing":

@@ -1,7 +1,6 @@
 import Foundation
 
 /// Fast, deterministic interpretation of short utterances.
-/// Port of `server/conversation/intents.ts`.
 
 enum ControlCommand: String {
     case pause, resume, stop

@@ -1,7 +1,6 @@
 import Foundation
 
 /// System prompts, context building, and classifier prompt.
-/// Port of `server/conversation/prompts.ts`.
 
 private let depthGuidance: [ResponseDepth: String] = [
     .brief:

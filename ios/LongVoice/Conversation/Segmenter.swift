@@ -1,7 +1,6 @@
 import Foundation
 
 /// Buffers streamed LLM text and emits complete speech segments.
-/// Port of `server/conversation/segmenter.ts`.
 final class SentenceSegmenter {
     private static let abbreviations: Set<String> = [
         "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "e.g", "i.e", "approx",

@@ -5,7 +5,7 @@ private let sessionLog = Logger(subsystem: "dev.longvoice.LongVoice", category: 
 
 /// In-app conversation orchestrator. Owns STT, LLM, classifier, TTS, conversation state,
 /// active/suspended responses, and playback epoch tracking.
-/// Direct Swift port of `server/conversation/session.ts` — runs on MainActor so UI and audio stay lock-free.
+/// Runs on MainActor so UI and audio stay lock-free.
 @MainActor
 final class LocalSession {
     enum RetryAction {
@@ -485,7 +485,7 @@ final class LocalSession {
 
     // MARK: - Interruptions
 
-    /// Longest utterance passed on to the model (matches the server's maxTextInputChars).
+    /// Longest utterance passed on to the model.
     private static let maxUtteranceChars = 4_000
 
     private func maybeInterrupt(_ text: String) {

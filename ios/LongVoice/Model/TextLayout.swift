@@ -1,8 +1,8 @@
 import Foundation
 
-// Turning an answer into tappable paragraphs and sentences. The word counting must match the web
-// app (web/src/components/Transcript.tsx): the server resolves "play from word N" over the
-// displayed text, and aligns heard/unheard text by word count.
+// Turning an answer into tappable paragraphs and sentences. The word counting must match the
+// session's: it resolves "play from word N" over the displayed text, and aligns heard/unheard
+// text by word count.
 
 /// Words are whitespace-separated runs, exactly like `text.split(/\s+/).filter(Boolean)`.
 func countWords(_ text: Substring) -> Int {

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The same warm, low-light palette as the web app (web/src/index.css), made for listening in the dark.
+/// A warm, low-light palette, made for listening in the dark.
 enum Theme {
     static let ink = Color(hex: 0x14120F)
     static let ink2 = Color(hex: 0x1C1A16)

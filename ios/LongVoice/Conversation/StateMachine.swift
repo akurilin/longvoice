@@ -1,7 +1,6 @@
 import Foundation
 
 /// Explicit, pure state machine for a conversation session.
-/// Port of `server/conversation/stateMachine.ts`.
 
 enum WorkState {
     case processing, generating, speaking

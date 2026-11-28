@@ -18,7 +18,7 @@ func requestMicPermission() async -> Bool {
 }
 
 /// Converts mic buffers (any rate / channel count) to 16 kHz mono PCM16 and emits 50 ms chunks,
-/// the format the server streams to speech recognition. Lives on the audio thread.
+/// the format streamed to speech recognition. Lives on the audio thread.
 final class PcmChunker {
     static let outputSampleRate = 16_000.0
     /// 50 ms at 16 kHz.
@@ -69,7 +69,7 @@ final class PcmChunker {
     }
 }
 
-/// Energy-based voice activity detection (port of LocalVad in web/src/lib/mic.ts). Used for instant
+/// Energy-based voice activity detection. Used for instant
 /// local ducking, and by on-device speech recognition to tell when the listener has gone quiet.
 /// The speech recognizer makes the real interruption decision.
 struct LocalVad {

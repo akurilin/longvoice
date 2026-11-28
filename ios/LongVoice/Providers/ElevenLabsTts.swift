@@ -1,7 +1,6 @@
 import Foundation
 
 /// ElevenLabs streaming TTS (`POST /v1/text-to-speech/{voice_id}/stream`).
-/// Port of `server/providers/elevenlabs.ts`.
 final class ElevenLabsTts {
     let name = "elevenlabs"
 

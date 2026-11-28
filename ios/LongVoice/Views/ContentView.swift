@@ -157,7 +157,6 @@ struct ContentView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Port of `subtitle()` in web/src/App.tsx.
     private var subtitle: String {
         if model.searching { return "Checking current sources." }
         let stopped = model.resumableStoppedAnswer != nil && !model.hasSuspended

@@ -1,7 +1,6 @@
 import Foundation
 
 /// Tracks one assistant response across text generation, TTS synthesis, and playback.
-/// Port of `server/conversation/responseRun.ts`.
 
 private func normalizeSourceUrl(_ raw: String) -> String? {
     guard var comps = URLComponents(string: raw),

@@ -1,8 +1,7 @@
 import AVFoundation
 
-/// Plays the server's audio segments (one per sentence) in order and reports playback back to the
-/// server, which is how it knows exactly what the listener has heard. Native counterpart of
-/// web/src/lib/player.ts. Main queue only.
+/// Plays the session's audio segments (one per sentence) in order and reports playback back to the
+/// session, which is how it knows exactly what the listener has heard. Main queue only.
 ///
 /// Positions are tracked in source frames, so they stay correct at any playback speed:
 ///
@@ -17,7 +16,7 @@ final class SegmentPlayer {
     var onAudioOnset: (String) -> Void = { _ in }
 
     private(set) var epoch = 0
-    /// Segments received in the current epoch (sent on reconnect so the server resends only the missing ones).
+    /// Segments received in the current epoch.
     private(set) var receivedIds: [String] = []
 
     private static let progressInterval: TimeInterval = 0.5

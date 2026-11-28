@@ -1,16 +1,3 @@
-# Dependencies
-node_modules/
-
-# Build output and tool caches
-dist/
-*.tsbuildinfo
-.vite/
-.cache/
-
-# Test output (live smoke-test transcripts and audio, coverage)
-test-results/
-coverage/
-
 # Secrets: real keys live in .env (and any .env.local / .env.production variants).
 # Only the template is tracked.
 .env
@@ -22,12 +9,11 @@ ios/LongVoice/LocalConfig.json
 *.log
 logs/
 
-# Claude Code personal settings (shared project config like launch.json stays tracked)
+# Claude Code personal settings
 .claude/settings.local.json
 
 # Editors and OS
-.vscode/*
-!.vscode/extensions.json
+.vscode/
 .idea/
 *.swp
 .DS_Store
@@ -37,3 +23,6 @@ Thumbs.db
 ios/build/
 xcuserdata/
 *.xcuserstate
+
+# Python bytecode
+__pycache__/

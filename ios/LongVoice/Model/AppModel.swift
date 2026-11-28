@@ -511,6 +511,9 @@ final class AppModel {
             } else if st != .paused {
                 self.cancelVoicePauseGrace()
             }
+            // Pausing turns Live Voice off; any way back to an answer (a typed "continue" or question,
+            // not just the Resume button) turns it back on. No-op unless a pause or stop turned it off.
+            if [.processing, .generating, .speaking].contains(st) { self.restoreLiveIfNeeded() }
             self.updateBackgroundExecution()
             self.updateNowPlaying()
         }

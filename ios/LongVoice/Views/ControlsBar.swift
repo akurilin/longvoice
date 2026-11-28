@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// Bottom controls in thumb reach: Stop · Go live · Pause/Resume.
+/// Bottom controls in thumb reach: Go live · Pause/Resume. There's no Stop: asking the next
+/// question already cancels the current answer, and Pause keeps it resumable.
 struct ControlsBar: View {
     @Environment(AppModel.self) private var model
     @State private var liveTaps = 0
 
     var body: some View {
         HStack(alignment: .top) {
-            SideButton(label: "Stop", systemImage: "stop.fill",
-                       enabled: model.busy || model.state == .paused || model.hasSuspended) { model.stop() }
+            // Same width as the Pause button, so Go live stays centered.
+            Color.clear.frame(width: SideButton.width, height: 1)
             Spacer()
             liveButton
             Spacer()
@@ -67,6 +68,7 @@ struct ControlsBar: View {
 }
 
 private struct SideButton: View {
+    static let width: CGFloat = 72
     let label: String
     let systemImage: String
     var enabled = true
@@ -89,7 +91,7 @@ private struct SideButton: View {
                 Text(label).font(.caption.weight(.medium))
             }
             .foregroundStyle(highlight ? Theme.amber : Theme.muted)
-            .frame(width: 72)
+            .frame(width: Self.width)
         }
         .buttonStyle(PressScale())
         .disabled(!enabled)

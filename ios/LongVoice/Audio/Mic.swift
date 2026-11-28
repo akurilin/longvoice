@@ -69,8 +69,9 @@ final class PcmChunker {
     }
 }
 
-/// Energy-based voice activity detection used only for instant local ducking (port of LocalVad in
-/// web/src/lib/mic.ts). The server's speech recognizer makes the real interruption decision.
+/// Energy-based voice activity detection (port of LocalVad in web/src/lib/mic.ts). Used for instant
+/// local ducking, and by on-device speech recognition to tell when the listener has gone quiet.
+/// The speech recognizer makes the real interruption decision.
 struct LocalVad {
     enum Edge { case start, end }
 
@@ -81,7 +82,8 @@ struct LocalVad {
 
     private var floor: Float = 0.01
     private var above = 0
-    private var below = 0
+    /// Consecutive chunks below the speech threshold (0 while the latest chunk is loud).
+    private(set) var below = 0
     private(set) var speaking = false
 
     mutating func update(rms: Float, assistantPlaying: Bool) -> Edge? {

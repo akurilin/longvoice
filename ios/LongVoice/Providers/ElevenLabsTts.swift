@@ -6,14 +6,12 @@ final class ElevenLabsTts {
     let name = "elevenlabs"
 
     private let apiKey: String
-    private let modelId: String
     private let outputFormat: String
     private let bitrateKbps: Double
     private let session: URLSession
 
-    init(apiKey: String, modelId: String, outputFormat: String) {
+    init(apiKey: String, outputFormat: String) {
         self.apiKey = apiKey
-        self.modelId = modelId
         self.outputFormat = outputFormat
         // Parse bitrate from formats like "mp3_44100_128".
         let parts = outputFormat.split(separator: "_")
@@ -56,13 +54,15 @@ final class ElevenLabsTts {
 
         var body: [String: Any] = [
             "text": req.text,
-            "model_id": modelId,
+            "model_id": req.model.rawValue,
         ]
-        if let prev = req.previousText, !prev.isEmpty {
-            body["previous_text"] = String(prev.suffix(500))
-        }
-        if let next = req.nextText, !next.isEmpty {
-            body["next_text"] = String(next.prefix(500))
+        if req.model.supportsStitching {
+            if let prev = req.previousText, !prev.isEmpty {
+                body["previous_text"] = String(prev.suffix(500))
+            }
+            if let next = req.nextText, !next.isEmpty {
+                body["next_text"] = String(next.prefix(500))
+            }
         }
 
         var urlReq = URLRequest(url: url)

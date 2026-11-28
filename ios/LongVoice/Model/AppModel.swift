@@ -26,6 +26,8 @@ struct AppError: Equatable {
 final class AppModel {
     private enum Keys {
         static let settings = "longvoice.settings"
+        static let sttEngine = "longvoice.sttEngine"
+        static let voiceModel = "longvoice.voiceModel"
     }
 
     private static let keptMetrics = 5
@@ -48,11 +50,17 @@ final class AppModel {
     var lastPlayingId: String?
     /// Live mic level (RMS, 0–1) for the status orb.
     var level: Float = 0
+    /// Speech-to-text backend picked in Settings (a device preference, not a conversation setting).
+    private(set) var sttEngine: SttEngine
+    /// ElevenLabs model picked in Settings (a device preference, like `sttEngine`).
+    private(set) var voiceModel: VoiceModel
+    /// Progress of installing the on-device speech model, shown in Settings.
+    private(set) var onDeviceSpeechStatus: OnDeviceSpeechStatus = .unknown
 
     @ObservationIgnored private let audio = AudioEngine()
     @ObservationIgnored private lazy var player = SegmentPlayer(audio: audio)
     @ObservationIgnored private var appConfig: LocalAppConfig
-    @ObservationIgnored private var sttProvider: AssemblyAiStt!
+    @ObservationIgnored private var sttProvider: (any SttProvider)!
     @ObservationIgnored private var llmProvider: OpenAiLlm!
     @ObservationIgnored private var ttsProvider: ElevenLabsTts!
     @ObservationIgnored private var classifier: OpenAiClassifier!
@@ -73,7 +81,11 @@ final class AppModel {
 
     init() {
         appConfig = LocalAppConfig.load()
+        sttEngine = UserDefaults.standard.string(forKey: Keys.sttEngine).flatMap(SttEngine.init) ?? .assemblyAi
+        voiceModel = UserDefaults.standard.string(forKey: Keys.voiceModel).flatMap(VoiceModel.init)
+            ?? VoiceModel(rawValue: appConfig.elevenlabsModelId) ?? .multilingualV2
         rebuildProviders()
+        if sttEngine == .apple { prepareOnDeviceSpeech() }
 
         player.report = { [unowned self] in self.session.onPlayback($0) }
         player.onPlayingChange = { [unowned self] _ in self.updateNowPlaying() }
@@ -113,6 +125,7 @@ final class AppModel {
     var resting: Bool { state == .listening || state == .idle }
 
     var hasOpenAiKey: Bool { !appConfig.openaiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var missingKeys: [String] { appConfig.missingKeys(sttEngine: sttEngine) }
     var hasAssemblyAiKey: Bool { !appConfig.assemblyaiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var hasElevenLabsKey: Bool { !appConfig.elevenlabsApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -127,7 +140,7 @@ final class AppModel {
 
     func startLive() async {
         error = nil
-        if !appConfig.missingKeys.isEmpty {
+        if !missingKeys.isEmpty {
             checkMissingKeys()
             return
         }
@@ -174,11 +187,6 @@ final class AppModel {
     func resume() {
         restoreLiveIfNeeded()
         session.userResume()
-    }
-
-    func stop() {
-        suspendLiveForPlaybackControl()
-        session.stopAll()
     }
 
     /// Read an answer aloud from the sentence starting at `wordIndex`, or with no index, from where
@@ -237,6 +245,41 @@ final class AppModel {
         session.applySettings(patch)
     }
 
+    /// Switch speech-to-text engines. Takes effect immediately, even mid-conversation.
+    func setSttEngine(_ engine: SttEngine) {
+        guard engine != sttEngine else { return }
+        sttEngine = engine
+        defaults.set(engine.rawValue, forKey: Keys.sttEngine)
+        sttProvider = makeSttProvider()
+        refreshClientConfig()
+        if error?.code == "missing_keys" { error = nil }
+        checkMissingKeys()
+        if engine == .apple { prepareOnDeviceSpeech() }
+        session.replaceSttProvider(sttProvider)
+    }
+
+    /// Switch ElevenLabs models. Sentences already voiced keep the old model; the next one uses the new.
+    func setVoiceModel(_ model: VoiceModel) {
+        guard model != voiceModel else { return }
+        voiceModel = model
+        defaults.set(model.rawValue, forKey: Keys.voiceModel)
+        session.voiceModel = model
+    }
+
+    /// Ask for permission and download the on-device model ahead of the first live turn.
+    private func prepareOnDeviceSpeech() {
+        guard onDeviceSpeechStatus != .preparing, onDeviceSpeechStatus != .ready else { return }
+        onDeviceSpeechStatus = .preparing
+        Task {
+            do {
+                try await AppleSpeechStt.prepare()
+                onDeviceSpeechStatus = .ready
+            } catch {
+                onDeviceSpeechStatus = .failed(error.localizedDescription)
+            }
+        }
+    }
+
     /// Override API keys from Settings on-device (empty string clears override and falls back to bundled `.env` key).
     func saveApiKeyOverrides(openai: String?, assemblyai: String?, elevenlabs: String?) {
         func setOrClear(_ key: String, _ value: String?) {
@@ -256,7 +299,7 @@ final class AppModel {
         if error?.code == "missing_keys" { error = nil }
         checkMissingKeys()
         loadVoices()
-        if keepMic && appConfig.missingKeys.isEmpty {
+        if keepMic && missingKeys.isEmpty {
             Task { await session.startListening() }
         }
     }
@@ -336,7 +379,7 @@ final class AppModel {
 
     /// Restore Live Voice when resuming playback after a pause or stop.
     private func restoreLiveIfNeeded() {
-        guard resumeLiveOnResume, !micOn, appConfig.missingKeys.isEmpty else { return }
+        guard resumeLiveOnResume, !micOn, missingKeys.isEmpty else { return }
         if AVAudioApplication.shared.recordPermission == .granted {
             do {
                 try audio.setLive(true)
@@ -364,13 +407,7 @@ final class AppModel {
     // MARK: - Provider & Session setup
 
     private func rebuildProviders(preservingSettings: SessionSettings? = nil) {
-        sttProvider = AssemblyAiStt(
-            apiKey: appConfig.assemblyaiApiKey,
-            speechModel: appConfig.assemblyaiSpeechModel,
-            mode: appConfig.sttTurnMode,
-            minTurnSilenceMs: appConfig.sttMinTurnSilenceMs,
-            maxTurnSilenceMs: appConfig.sttMaxTurnSilenceMs
-        )
+        sttProvider = makeSttProvider()
         llmProvider = OpenAiLlm(
             apiKey: appConfig.openaiApiKey,
             baseURL: appConfig.openaiBaseUrl,
@@ -379,7 +416,6 @@ final class AppModel {
         )
         ttsProvider = ElevenLabsTts(
             apiKey: appConfig.elevenlabsApiKey,
-            modelId: appConfig.elevenlabsModelId,
             outputFormat: appConfig.elevenlabsOutputFormat
         )
         classifier = OpenAiClassifier(
@@ -412,6 +448,7 @@ final class AppModel {
             classifier: classifier,
             clientConfigProvider: { [unowned self] in self.makeClientConfig() }
         )
+        s.voiceModel = voiceModel
         s.onState = { [unowned self] st, suspended, act in
             self.state = st
             self.hasSuspended = suspended
@@ -473,6 +510,22 @@ final class AppModel {
         session = s
     }
 
+    private func makeSttProvider() -> any SttProvider {
+        switch sttEngine {
+        case .assemblyAi:
+            AssemblyAiStt(
+                apiKey: appConfig.assemblyaiApiKey,
+                speechModel: appConfig.assemblyaiSpeechModel,
+                mode: appConfig.sttTurnMode,
+                minTurnSilenceMs: appConfig.sttMinTurnSilenceMs,
+                maxTurnSilenceMs: appConfig.sttMaxTurnSilenceMs
+            )
+        case .apple:
+            // Same pause that ends a turn with AssemblyAI's confident turn detection.
+            AppleSpeechStt(minTurnSilenceMs: appConfig.sttMinTurnSilenceMs, maxTurnSilenceMs: appConfig.sttMaxTurnSilenceMs)
+        }
+    }
+
     private func makeClientConfig() -> ClientConfig {
         ClientConfig(
             models: appConfig.llmModels,
@@ -527,7 +580,7 @@ final class AppModel {
     }
 
     private func checkMissingKeys() {
-        let missing = appConfig.missingKeys
+        let missing = missingKeys
         guard !missing.isEmpty else { return }
         error = AppError(
             code: "missing_keys",
@@ -587,8 +640,9 @@ final class AppModel {
             if self.player.isPlaying { self.pause() } else { self.remotePlay() }
             return .success
         }
+        // Headphone/lock-screen Stop pauses, matching the app, which has no Stop button.
         center.stopCommand.addTarget { [unowned self] _ in
-            self.stop()
+            self.pause()
             return .success
         }
         for unsupported in [center.nextTrackCommand, center.previousTrackCommand, center.skipForwardCommand, center.skipBackwardCommand] {

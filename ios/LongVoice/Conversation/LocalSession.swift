@@ -32,9 +32,11 @@ final class LocalSession {
     var onMetrics: (TurnMetrics) -> Void = { _ in }
 
     private let appConfig: LocalAppConfig
-    private let sttProvider: AssemblyAiStt
+    private var sttProvider: any SttProvider
     private let llmProvider: OpenAiLlm
     private let ttsProvider: ElevenLabsTts
+    /// Set by the app from Settings; applies to the next sentence synthesized.
+    var voiceModel: VoiceModel = .multilingualV2
     private let classifier: OpenAiClassifier
     private let clientConfigProvider: () -> ClientConfig
 
@@ -62,7 +64,7 @@ final class LocalSession {
     init(
         appConfig: LocalAppConfig,
         initialSettings: SessionSettings,
-        sttProvider: AssemblyAiStt,
+        sttProvider: any SttProvider,
         llmProvider: OpenAiLlm,
         ttsProvider: ElevenLabsTts,
         classifier: OpenAiClassifier,
@@ -110,6 +112,21 @@ final class LocalSession {
     func ensureSttConnected() {
         guard ctx.micActive, !destroyed, stt == nil, sttOpeningTask == nil, sttReconnectTask == nil else { return }
         Task { await startListening() }
+    }
+
+    /// Switch speech-to-text engines mid-conversation: drop the current stream (and any
+    /// half-heard utterance) and reconnect with the new engine if the mic is live.
+    func replaceSttProvider(_ provider: any SttProvider) {
+        guard !destroyed else { return }
+        closeStt()
+        sttProvider = provider
+        finals.removeAll()
+        onPartial("")
+        if ctx.state == .error, case .stt = pendingRetry {
+            Task { await retry() }
+            return
+        }
+        ensureSttConnected()
     }
 
     /// Called when network connectivity returns (e.g. Wi-Fi ↔ cellular handoff while screen is locked).
@@ -869,7 +886,7 @@ final class LocalSession {
         seg.status = .synthesizing
         let prevText = seg.index > 0 ? run.segments[seg.index - 1].text : nil
         let nextText = (seg.index + 1 < run.segments.count) ? run.segments[seg.index + 1].text : nil
-        let req = TtsRequest(text: seg.text, voiceId: settings.voiceId, previousText: prevText, nextText: nextText)
+        let req = TtsRequest(text: seg.text, voiceId: settings.voiceId, model: voiceModel, previousText: prevText, nextText: nextText)
 
         let task = Task { [weak self] in
             guard let self else { return }

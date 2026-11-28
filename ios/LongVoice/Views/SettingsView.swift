@@ -18,6 +18,7 @@ struct SettingsView: View {
                 if let settings = model.settings, let config = model.config {
                     answerSections(settings, config)
                 }
+                speechSection
                 credentialsSection
                 if let config = model.config {
                     aboutSection(config)
@@ -73,6 +74,8 @@ struct SettingsView: View {
             Text("Higher effort can improve answers to hard questions but takes longer to start. Not every model supports every level.")
         }
 
+        voiceModelSection
+
         Section {
             Toggle(isOn: binding(s.webSearch) { SettingsPatch(webSearch: $0) }) {
                 Text("Web search")
@@ -86,10 +89,63 @@ struct SettingsView: View {
         .tint(Theme.amber)
     }
 
+    private var voiceModelSection: some View {
+        Section {
+            Picker("Voice quality", selection: Binding(get: { model.voiceModel }, set: { model.setVoiceModel($0) })) {
+                ForEach(VoiceModel.allCases) { m in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(m.label)
+                        Text("\(m.summary) \(m.halfPrice ? "Half price." : "Standard price.")")
+                            .font(.caption)
+                            .foregroundStyle(Theme.muted)
+                    }
+                    .tag(m)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } header: {
+            Text("Voice quality")
+        } footer: {
+            Text("ElevenLabs model used to read answers aloud. Half-price models cost $0.04 per 1,000 characters on the API, standard ones $0.08. Takes effect from the next sentence.")
+        }
+    }
+
+    private var speechSection: some View {
+        Section {
+            Picker("Speech recognition", selection: Binding(get: { model.sttEngine }, set: { model.setSttEngine($0) })) {
+                ForEach(SttEngine.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        } header: {
+            Text("Speech recognition")
+        } footer: {
+            Text(speechFooter)
+        }
+    }
+
+    private var speechFooter: String {
+        switch model.sttEngine {
+        case .assemblyAi:
+            return "AssemblyAI streams your voice to the cloud. It's usually the most accurate and best at telling when you've finished talking."
+        case .apple:
+            let base = "Apple's built-in recognizer runs on your iPhone: no API key, and it works offline. It decides you've finished after a short pause."
+            switch model.onDeviceSpeechStatus {
+            case .unknown, .ready: return base
+            case .preparing: return base + " Getting the speech model ready…"
+            case let .failed(message): return base + " " + message
+            }
+        }
+    }
+
     private var credentialsSection: some View {
         Section {
             keyRow("OpenAI", configured: model.hasOpenAiKey)
-            keyRow("AssemblyAI", configured: model.hasAssemblyAiKey)
+            if model.sttEngine == .assemblyAi || model.hasAssemblyAiKey {
+                keyRow("AssemblyAI", configured: model.hasAssemblyAiKey)
+            }
             keyRow("ElevenLabs", configured: model.hasElevenLabsKey)
             NavigationLink("Override API keys") {
                 ApiKeysView()
@@ -115,7 +171,7 @@ struct SettingsView: View {
         Section {
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
-                Text("This app talks directly to third-party AI providers (speech recognition: \(config.providers.stt); reasoning: \(config.providers.llm); voice: \(config.providers.tts)). Audio is not recorded or stored, and the transcript lives only in memory for this session.")
+                Text("This app talks directly to AI providers (speech recognition: \(config.providers.stt); reasoning: \(config.providers.llm); voice: \(config.providers.tts)). Audio is not recorded or stored, and the transcript lives only in memory for this session.")
                 if let last = model.metrics.last {
                     Text("Last response: first text \(fmt(last.firstTokenMs)), first audio ready \(fmt(last.firstAudioReadyMs)), playback started \(fmt(last.firstAudioPlayedMs)) after you finished speaking.")
                 }

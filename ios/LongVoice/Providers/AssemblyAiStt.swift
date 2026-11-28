@@ -2,7 +2,7 @@ import Foundation
 
 /// AssemblyAI v3 streaming STT directly from iOS via `URLSessionWebSocketTask`.
 /// Port of `server/providers/assemblyai.ts`.
-final class AssemblyAiStt {
+final class AssemblyAiStt: SttProvider {
     let name = "assemblyai"
 
     private static let streamingURL = "wss://streaming.assemblyai.com/v3/ws"

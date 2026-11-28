@@ -9,7 +9,7 @@ import SwiftUI
 ///   │ [banners]                     │
 ///   │ transcript (tap a sentence)   │
 ///   │       New conversation        │
-///   │  ■ Stop    ◎ Go live   ❚❚     │  controls in thumb reach
+///   │           ◎ Go live   ❚❚     │  controls in thumb reach
 ///   └───────────────────────────────┘
 struct ContentView: View {
     @Environment(AppModel.self) private var model

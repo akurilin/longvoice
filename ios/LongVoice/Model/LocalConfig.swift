@@ -45,10 +45,11 @@ struct LocalAppConfig: Codable {
         )
     }
 
-    var missingKeys: [String] {
+    /// Providers whose key is needed but missing. AssemblyAI only counts when it's the speech engine.
+    func missingKeys(sttEngine: SttEngine) -> [String] {
         var missing: [String] = []
         if openaiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { missing.append("OpenAI") }
-        if assemblyaiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { missing.append("AssemblyAI") }
+        if sttEngine == .assemblyAi && assemblyaiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { missing.append("AssemblyAI") }
         if elevenlabsApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { missing.append("ElevenLabs") }
         return missing
     }

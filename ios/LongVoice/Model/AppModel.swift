@@ -34,6 +34,9 @@ final class AppModel {
     private static let noticeSeconds = 4.5
     /// Keep the volume ducked a moment after local speech stops, so it doesn't pump between words.
     private static let unduckDelay = 0.6
+    /// Don't duck for this long after playback starts: on speaker the assistant's own voice leaks
+    /// into the mic until echo cancellation adapts, which would dip the first words of every answer.
+    private static let duckGuardSeconds: TimeInterval = 3
 
     var state: SessionState = .idle
     var activity: SessionActivity?
@@ -88,7 +91,10 @@ final class AppModel {
         if sttEngine == .apple { prepareOnDeviceSpeech() }
 
         player.report = { [unowned self] in self.session.onPlayback($0) }
-        player.onPlayingChange = { [unowned self] _ in self.updateNowPlaying() }
+        player.onPlayingChange = { [unowned self] playing in
+            self.playingSince = playing ? Date() : nil
+            self.updateNowPlaying()
+        }
         audio.onMicChunk = { [unowned self] in self.onMicChunk($0, rms: $1) }
         audio.onInterruption = { [unowned self] in
             if self.player.isPlaying {
@@ -593,6 +599,7 @@ final class AppModel {
     // MARK: - Audio glue
 
     @ObservationIgnored private var micChunks = 0
+    @ObservationIgnored private var playingSince: Date?
 
     private func onMicChunk(_ pcm: Data, rms: Float) {
         micChunks += 1
@@ -603,7 +610,7 @@ final class AppModel {
         let playing = player.isPlaying
         // Instant local ducking while STT confirms whether this is real speech.
         switch vad.update(rms: rms, assistantPlaying: playing) {
-        case .start where playing:
+        case .start where playing && Date().timeIntervalSince(playingSince ?? .distantPast) >= Self.duckGuardSeconds:
             unduckWork?.cancel()
             player.duck()
         case .end:

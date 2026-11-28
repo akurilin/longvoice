@@ -108,11 +108,18 @@ func isSubstantive(_ text: String) -> Bool {
     return n.contains(where: { $0.isASCII && $0.isLetter }) && !isBackchannel(n)
 }
 
-func isLikelyEcho(_ utterance: String, recentAssistantText: String) -> Bool {
+/// Whether `utterance` is probably the mic picking up the assistant's own voice.
+/// One-word utterances only count when `allowSingleWord` is set: normally a single word could just
+/// as well be the listener ("Algebra?"), but right after playback starts it's almost always echo.
+func isLikelyEcho(_ utterance: String, recentAssistantText: String, allowSingleWord: Bool = false) -> Bool {
     let u = normalizeUtterance(utterance).split(separator: " ").map(String.init).filter { $0.count > 1 }
-    if u.count < 2 || recentAssistantText.isEmpty { return false }
-    let a = Set(normalizeUtterance(recentAssistantText).split(separator: " ").map(String.init))
-    let hits = u.filter { a.contains($0) }.count
+    if u.count < (allowSingleWord ? 1 : 2) || recentAssistantText.isEmpty { return false }
+    let words = normalizeUtterance(recentAssistantText).split(separator: " ").map(String.init)
+    let a = Set(words)
+    // A streaming partial's last word can be cut off ("Al" for "Algebra"), so match it as a prefix.
+    let hits = u.enumerated().filter { i, w in
+        a.contains(w) || (i == u.count - 1 && words.contains { $0.hasPrefix(w) })
+    }.count
     return Double(hits) / Double(u.count) >= 0.8
 }
 

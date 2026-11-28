@@ -52,6 +52,13 @@ final class LocalSession {
     private var sttOpeningTask: Task<Void, Error>?
     private var sttReconnectTask: Task<Void, Never>?
     private var finals: [String] = []
+    /// When the assistant last started speaking out of silence (a new answer, or a resume).
+    private var speakingSince: Date?
+    /// The current STT turn's first words have been checked against the echo guard.
+    private var sttTurnJudged = false
+    /// The current STT turn started as echo of the assistant, so all of it is ignored, including
+    /// later words the recognizer mishears ("Al" → "Algebra is why?").
+    private var sttTurnIsEcho = false
     private var interruptTimer: Timer?
     private var utteranceSeq = 0
     private var utteranceInFlight = false
@@ -120,7 +127,7 @@ final class LocalSession {
         guard !destroyed else { return }
         closeStt()
         sttProvider = provider
-        finals.removeAll()
+        clearSttTurn()
         onPartial("")
         if ctx.state == .error, case .stt = pendingRetry {
             Task { await retry() }
@@ -142,7 +149,7 @@ final class LocalSession {
     func endSession() {
         guard !destroyed else { return }
         closeStt()
-        finals.removeAll()
+        clearSttTurn()
         onPartial("")
         if ctx.state == .interrupted && !utteranceInFlight {
             resolveIgnoredInterruption()
@@ -425,21 +432,24 @@ final class LocalSession {
 
     private func onSttPartial(_ text: String) {
         let full = (finals + [text]).joined(separator: " ")
-        onPartial(full)
         maybeInterrupt(full)
+        if !sttTurnIsEcho { onPartial(full) }
     }
 
     private func onSttFinal(_ text: String) {
         finals.append(text)
         let full = finals.joined(separator: " ")
-        onPartial(full)
         maybeInterrupt(full)
+        if !sttTurnIsEcho { onPartial(full) }
     }
 
     private func onSttEndOfTurn() {
         let text = finals.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        finals.removeAll()
+        let wasEcho = sttTurnIsEcho
+        sessionLog.info("stt_turn state=\(self.ctx.state.rawValue, privacy: .public) echo=\(wasEcho) text=\(text, privacy: .public)")
+        clearSttTurn()
         onPartial("")
+        if wasEcho { return }
         if !text.isEmpty {
             Task { await onUtterance(text) }
         } else if ctx.state == .interrupted && !utteranceInFlight {
@@ -447,9 +457,21 @@ final class LocalSession {
         }
     }
 
+    private func clearSttTurn() {
+        finals.removeAll()
+        sttTurnJudged = false
+        sttTurnIsEcho = false
+    }
+
     // MARK: - Interruptions
 
+    /// How long after the assistant starts speaking out of silence its voice can leak into the mic.
+    /// On speaker, echo cancellation takes a moment to adapt, and the recognizer transcribes the
+    /// first words it hears (logged: "Al" four words into "Algebra is…", read as an interruption).
+    private static let echoGuardSeconds: TimeInterval = 3
+
     private func maybeInterrupt(_ text: String) {
+        if sttTurnIsEcho { return }
         let s = ctx.state
         if s == .interrupted {
             armInterruptTimer()
@@ -457,7 +479,25 @@ final class LocalSession {
         }
         guard [.processing, .generating, .speaking, .paused].contains(s) else { return }
         guard isSubstantive(text) else { return }
-        if let active, isLikelyEcho(text, recentAssistantText: active.recentlySpokenText()) { return }
+        if let active {
+            let recent = active.recentlySpokenText()
+            // Judge a turn by its first words: if it starts as echo right after playback began,
+            // ignore the whole turn, since the rest of the leak is often misheard.
+            if !sttTurnJudged {
+                sttTurnJudged = true
+                let inGuard = speakingSince.map { Date().timeIntervalSince($0) < Self.echoGuardSeconds } ?? false
+                if inGuard, isLikelyEcho(text, recentAssistantText: recent, allowSingleWord: true) {
+                    sttTurnIsEcho = true
+                    sessionLog.info("echo_turn_ignored text=\(text, privacy: .public)")
+                    return
+                }
+            }
+            if isLikelyEcho(text, recentAssistantText: recent) {
+                sessionLog.info("interrupt_skipped_echo state=\(s.rawValue, privacy: .public) text=\(text, privacy: .public)")
+                return
+            }
+        }
+        sessionLog.info("interrupt_begin state=\(s.rawValue, privacy: .public) text=\(text, privacy: .public)")
         beginInterruption()
     }
 
@@ -473,7 +513,7 @@ final class LocalSession {
         interruptTimer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.ctx.state == .interrupted, !self.utteranceInFlight else { return }
-                self.finals.removeAll()
+                self.clearSttTurn()
                 self.onPartial("")
                 self.resolveIgnoredInterruption()
             }
@@ -979,6 +1019,7 @@ final class LocalSession {
     private func dispatch(_ event: MachineEvent) -> Bool {
         let r = transition(ctx, event)
         guard r.changed else { return false }
+        if r.ctx.state == .speaking && ctx.state != .speaking { speakingSince = Date() }
         ctx = r.ctx
         sendState()
         return true

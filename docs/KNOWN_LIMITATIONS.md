@@ -2,7 +2,7 @@
 
 ## Testing
 
-- **No automated tests.** The conversation logic used to be covered by a TypeScript test suite against the web server it was ported from; that went with the web version. Check changes in the Simulator with the fake mic (`./project.py ios-sim --fake-mic`, then `./project.py ios-sim-say "…"`).
+- **Automated tests cover the conversation logic only** (`./project.py test`): `LocalSession` against scripted providers and a fake player. Audio, speech recognition and the UI are checked by hand in the Simulator with the fake mic (`./project.py ios-sim --fake-mic`, then `./project.py ios-sim-say "…"`).
 - **Real-device coverage is thin.** Echo cancellation on the speaker, Bluetooth headsets and long lock-screen sessions need more time on real phones.
 
 ## Audio

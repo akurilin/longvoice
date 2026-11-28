@@ -8,15 +8,34 @@
 
 /* Begin PBXFileReference section */
 		4C0A00000000000000000001 /* LongVoice.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LongVoice.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4C0A00000000000000000021 /* LongVoiceTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LongVoiceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4C0A00000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXContainerItemProxy section */
+		4C0A00000000000000000028 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4C0A0000000000000000000A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4C0A00000000000000000006;
+			remoteInfo = LongVoice;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		4C0A00000000000000000002 /* LongVoice */ = {isa = PBXFileSystemSynchronizedRootGroup; path = LongVoice; sourceTree = "<group>"; };
+		4C0A00000000000000000022 /* LongVoiceTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = LongVoiceTests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		4C0A00000000000000000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4C0A00000000000000000023 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -30,6 +49,7 @@
 			isa = PBXGroup;
 			children = (
 				4C0A00000000000000000002 /* LongVoice */,
+				4C0A00000000000000000022 /* LongVoiceTests */,
 				4C0A00000000000000000012 /* Config */,
 				4C0A00000000000000000005 /* Products */,
 			);
@@ -39,6 +59,7 @@
 			isa = PBXGroup;
 			children = (
 				4C0A00000000000000000001 /* LongVoice.app */,
+				4C0A00000000000000000021 /* LongVoiceTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -76,6 +97,29 @@
 			productReference = 4C0A00000000000000000001 /* LongVoice.app */;
 			productType = "com.apple.product-type.application";
 		};
+		4C0A00000000000000000026 /* LongVoiceTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4C0A00000000000000000029 /* Build configuration list for PBXNativeTarget "LongVoiceTests" */;
+			buildPhases = (
+				4C0A00000000000000000024 /* Sources */,
+				4C0A00000000000000000023 /* Frameworks */,
+				4C0A00000000000000000025 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4C0A00000000000000000027 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				4C0A00000000000000000022 /* LongVoiceTests */,
+			);
+			name = LongVoiceTests;
+			packageProductDependencies = (
+			);
+			productName = LongVoiceTests;
+			productReference = 4C0A00000000000000000021 /* LongVoiceTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -88,6 +132,10 @@
 				TargetAttributes = {
 					4C0A00000000000000000006 = {
 						CreatedOnToolsVersion = 27.0;
+					};
+					4C0A00000000000000000026 = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = 4C0A00000000000000000006;
 					};
 				};
 			};
@@ -106,12 +154,20 @@
 			projectRoot = "";
 			targets = (
 				4C0A00000000000000000006 /* LongVoice */,
+				4C0A00000000000000000026 /* LongVoiceTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		4C0A00000000000000000009 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4C0A00000000000000000025 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -128,7 +184,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4C0A00000000000000000024 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		4C0A00000000000000000027 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4C0A00000000000000000006 /* LongVoice */;
+			targetProxy = 4C0A00000000000000000028 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		4C0A0000000000000000000C /* Debug */ = {
@@ -254,6 +325,42 @@
 			};
 			name = Release;
 		};
+		4C0A0000000000000000002A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.longvoice.LongVoiceTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LongVoice.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/LongVoice";
+			};
+			name = Debug;
+		};
+		4C0A0000000000000000002B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.longvoice.LongVoiceTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LongVoice.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/LongVoice";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -271,6 +378,15 @@
 			buildConfigurations = (
 				4C0A0000000000000000000C /* Debug */,
 				4C0A0000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4C0A00000000000000000029 /* Build configuration list for PBXNativeTarget "LongVoiceTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4C0A0000000000000000002A /* Debug */,
+				4C0A0000000000000000002B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

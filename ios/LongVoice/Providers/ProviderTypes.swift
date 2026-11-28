@@ -96,6 +96,11 @@ struct LlmRequest {
     let onSource: @MainActor (SourceCitation) -> Void
 }
 
+/// A streaming reasoning model. Seam so the session can run against a scripted fake in tests.
+protocol LlmProvider: AnyObject {
+    func stream(_ req: LlmRequest, onDelta: @MainActor @escaping (String) -> Void) async throws
+}
+
 // MARK: - Interruption classifier
 
 struct ClassifyRequest {
@@ -104,6 +109,11 @@ struct ClassifyRequest {
     let recentlyHeard: String
     let assistantStatus: String
     let hasSuspended: Bool
+}
+
+/// Decides what an utterance during or after an answer means.
+protocol IntentClassifier: AnyObject {
+    func classify(_ req: ClassifyRequest) async throws -> InterruptionIntent
 }
 
 // MARK: - Text-to-speech
@@ -162,4 +172,9 @@ struct TtsResult {
     let audio: Data
     let mimeType: String
     let durationMs: Double
+}
+
+/// Turns one sentence into audio.
+protocol TtsProvider: AnyObject {
+    func synthesize(_ req: TtsRequest) async throws -> TtsResult
 }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// ElevenLabs streaming TTS (`POST /v1/text-to-speech/{voice_id}/stream`).
-final class ElevenLabsTts {
+final class ElevenLabsTts: TtsProvider {
     let name = "elevenlabs"
 
     private let apiKey: String

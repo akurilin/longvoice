@@ -6,7 +6,7 @@ private func isHttpUrl(_ url: String) -> Bool {
 }
 
 /// Reasoning model via the OpenAI Responses API (streaming SSE).
-final class OpenAiLlm {
+final class OpenAiLlm: LlmProvider {
     let name = "openai"
 
     private let apiKey: String
@@ -192,7 +192,7 @@ final class OpenAiLlm {
 }
 
 /// Small, fast model that classifies interruptions.
-final class OpenAiClassifier {
+final class OpenAiClassifier: IntentClassifier {
     private let apiKey: String
     private let baseURL: String
     private let model: String

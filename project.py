@@ -5,6 +5,7 @@
     ./project.py ios-sim --fake-mic           # ...with a scriptable fake microphone
     ./project.py ios-sim-say "Hello there"    # speak a line into the fake microphone
     ./project.py ios-device     # build, sign, install and launch it on a connected iPhone
+    ./project.py test           # conversation tests with fake providers (no keys, no cost)
 
 Both build commands pack API keys and settings from .env into the app's
 LocalConfig.json; the app then talks to the providers directly.
@@ -149,6 +150,10 @@ def cmd_ios_sim(args: argparse.Namespace) -> None:
     print(f"Running Long Voice in {sim}{mic}.")
 
 
+def cmd_test(args: argparse.Namespace) -> None:
+    run([*XCODEBUILD, "-destination", f"platform=iOS Simulator,name={args.simulator}", "test"])
+
+
 def cmd_ios_sim_say(args: argparse.Namespace) -> None:
     """Render text with macOS `say` and drop it in the app's fake-mic inbox, which "speaks" it."""
     sim = args.simulator
@@ -204,6 +209,10 @@ def main() -> None:
     sim.add_argument("--echo", type=float, default=0, help="with --fake-mic: mix playback into the mic at this gain, e.g. 0.3")
     sim.add_argument("--echo-ms", type=int, default=0, help="with --echo: leak only this long after playback starts (default: always)")
     sim.set_defaults(func=cmd_ios_sim)
+
+    test = sub.add_parser("test", help="run the conversation tests in a simulator (fake providers)")
+    test.add_argument("--simulator", default=IOS_DEFAULT_SIMULATOR, help=f"simulator name (default: {IOS_DEFAULT_SIMULATOR})")
+    test.set_defaults(func=cmd_test)
 
     say = sub.add_parser("ios-sim-say", help="speak a line into the simulator's fake mic")
     say.add_argument("text", help="what to say")

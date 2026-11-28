@@ -50,6 +50,12 @@ It keeps playing and listening with the screen locked, and works with the lock-s
 
 ## Developing
 
+The conversation tests run in a few seconds with fake providers, so they need no keys and cost nothing:
+
+```bash
+./project.py test
+```
+
 In the Simulator, a scriptable fake mic stands in for your voice:
 
 ```bash

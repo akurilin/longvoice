@@ -33,17 +33,20 @@ final class LocalSession {
 
     private let appConfig: LocalAppConfig
     private var sttProvider: any SttProvider
-    private let llmProvider: OpenAiLlm
-    private let ttsProvider: ElevenLabsTts
+    private let llmProvider: any LlmProvider
+    private let ttsProvider: any TtsProvider
     /// Set by the app from Settings; applies to the next sentence synthesized.
     var voiceModel: VoiceModel = .multilingualV2
-    private let classifier: OpenAiClassifier
+    /// Backoff between speech-recognition reconnect attempts before giving up with an error, so
+    /// Wi-Fi/cellular handoffs while locked recover on their own. Tests shorten it.
+    var sttReconnectDelaysMs: [UInt64] = [500, 1_500, 3_000, 5_000]
+    private let classifier: any IntentClassifier
     private let clientConfigProvider: () -> ClientConfig
 
     private(set) var messages: [ConversationMessage] = []
     private(set) var settings: SessionSettings
-    private var active: ResponseRun?
-    private var suspended: ResponseRun?
+    private(set) var active: ResponseRun?
+    private(set) var suspended: ResponseRun?
     private(set) var epoch = 0
 
     private var ctx = MachineContext()
@@ -67,9 +70,9 @@ final class LocalSession {
         appConfig: LocalAppConfig,
         initialSettings: SessionSettings,
         sttProvider: any SttProvider,
-        llmProvider: OpenAiLlm,
-        ttsProvider: ElevenLabsTts,
-        classifier: OpenAiClassifier,
+        llmProvider: any LlmProvider,
+        ttsProvider: any TtsProvider,
+        classifier: any IntentClassifier,
         clientConfigProvider: @escaping () -> ClientConfig
     ) {
         self.appConfig = appConfig
@@ -432,8 +435,7 @@ final class LocalSession {
         sttReconnectTask = Task { [weak self] in
             guard let self else { return }
             defer { self.sttReconnectTask = nil }
-            let delaysMs: [UInt64] = [500, 1_500, 3_000, 5_000]
-            for delay in delaysMs {
+            for delay in self.sttReconnectDelaysMs {
                 guard self.ctx.micActive, !self.destroyed, !Task.isCancelled else { return }
                 do {
                     try await Task.sleep(for: .milliseconds(delay))

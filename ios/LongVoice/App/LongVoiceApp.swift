@@ -13,7 +13,8 @@ struct LongVoiceApp: App {
                 .preferredColorScheme(.dark)
                 .tint(Theme.amber)
                 .onAppear {
-                    guard !started else { return }
+                    // Unit tests drive LocalSession directly; don't start audio or network in the host app.
+                    guard !started, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
                     started = true
                     model.start()
                 }

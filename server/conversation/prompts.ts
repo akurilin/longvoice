@@ -66,7 +66,7 @@ export function buildContext(
       if (m.text.trim()) turns.push({ role: "assistant", content: m.text });
       continue;
     }
-    const heard = (m.status === "complete" ? m.text : m.heardText ?? "").trim();
+    const heard = (m.heardContent ?? (m.status === "complete" ? m.text : m.heardText ?? "")).trim();
     if (!heard) continue;
     let content = heard;
     if (m.status === "suspended") {

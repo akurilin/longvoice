@@ -313,11 +313,14 @@ export class Session {
     this.send({ type: "partial_transcript", text: "" });
     // A half-heard interruption can't finish without the mic: carry on as if it was noise.
     if (this.ctx.state === "interrupted" && !this.utteranceInFlight) this.resolveIgnoredInterruption();
-    // A speech-recognition error is moot once the mic is off.
+    // A speech-recognition error is moot once the mic is off. Dismissing it would
+    // rest in idle with an answer still held, so an answer in progress lands on
+    // Paused instead, ready for Resume.
     if (this.pendingRetry?.kind === "stt") {
       this.pendingRetry = undefined;
       this.send({ type: "error_cleared" });
-      this.dispatch({ type: "DISMISS_ERROR" });
+      if (this.active) this.dispatch({ type: "RETRY", target: "paused" });
+      else this.dispatch({ type: "DISMISS_ERROR" });
     }
     this.dispatch({ type: "MIC_OFF" });
   }
@@ -357,8 +360,18 @@ export class Session {
     }
     if (!["processing", "generating", "speaking", "paused"].includes(s)) return;
     if (!isSubstantive(text)) return;
-    if (this.active && isLikelyEcho(text, this.active.recentlySpokenText())) return;
+    if (!matchCommand(text) && this.isLikelyEcho(text)) return;
     this.beginInterruption();
+  }
+
+  /**
+   * Speaker echo is only possible while audio is audible, and control commands
+   * are exempt: "hold on" must pause even if the answer just said those words.
+   */
+  private isLikelyEcho(text: string): boolean {
+    const s = this.ctx.state;
+    const audible = s === "speaking" || (s === "interrupted" && this.ctx.beforeInterrupt === "speaking");
+    return !!this.active && audible && isLikelyEcho(text, this.active.recentlySpokenText());
   }
 
   private beginInterruption(): void {
@@ -407,18 +420,20 @@ export class Session {
     this.clearInterruptTimer();
     const run = this.active;
 
-    if (source === "voice" && (!isSubstantive(text) || (run && isLikelyEcho(text, run.recentlySpokenText())))) {
+    const ignore = () => {
       if (this.ctx.state === "interrupted") this.resolveIgnoredInterruption();
-      return;
-    }
+    };
+    if (source === "voice" && !isSubstantive(text)) return ignore();
     if (this.ctx.state === "error" && this.pendingRetry?.kind === "stt") return;
 
     const command = matchCommand(text);
     if (command) return this.applyCommand(command, source, text);
+    if (source === "voice" && this.isLikelyEcho(text)) return ignore();
 
-    // Nothing heard yet from the current response: the user is still forming
+    // Nothing of the current response has ever played: the user is still forming
     // their question. Merge and regenerate rather than treating it as a follow-up.
-    if (run && !run.hasHeardAnything()) return this.mergeIntoCurrentTurn(run, text);
+    // (Sticky, so replaying an old answer from its first sentence never merges.)
+    if (run && !run.heardOnce) return this.mergeIntoCurrentTurn(run, text);
 
     if (!run && !this.suspended) return this.startTurn(text, "answer");
 
@@ -427,7 +442,7 @@ export class Session {
     this.utteranceInFlight = true;
     let intent: InterruptionIntent;
     try {
-      intent = await this.classify(text, run ?? this.suspended!);
+      intent = await this.classify(text);
     } finally {
       if (token === this.utteranceSeq) this.utteranceInFlight = false;
     }
@@ -450,21 +465,36 @@ export class Session {
     }
   }
 
-  private async classify(text: string, run: ResponseRun): Promise<InterruptionIntent> {
-    const question = this.messages.find((m) => m.id === run.userMessageId)?.text ?? "";
-    const status =
-      this.active === run
-        ? this.ctx.state === "paused" || this.ctx.beforeInterrupt === "paused"
-          ? "The assistant's answer is paused."
-          : "The assistant was in the middle of speaking its answer."
-        : "The assistant finished speaking.";
-    const heard = (this.active?.heardText() || run.heardText()).slice(-400);
+  /**
+   * Classify an utterance against what the listener is engaged with: the answer
+   * playing now or, with nothing playing, the latest exchange (e.g. a finished
+   * clarification while the original answer waits on hold), not the on-hold
+   * answer's original question.
+   */
+  private async classify(text: string): Promise<InterruptionIntent> {
+    const run = this.active;
+    let question = "";
+    let heard = "";
+    if (run) {
+      question = this.messages.find((m) => m.id === run.userMessageId)?.text ?? "";
+      heard = run.heardText();
+    } else {
+      const ai = this.messages.findLastIndex((m) => m.role === "assistant");
+      const answer = this.messages[ai];
+      question = this.messages.slice(0, Math.max(0, ai)).findLast((m) => m.role === "user")?.text ?? "";
+      heard = answer ? (answer.heardContent ?? (answer.status === "complete" ? answer.text : answer.heardText ?? "")) : "";
+    }
+    const status = run
+      ? this.ctx.state === "paused" || this.ctx.beforeInterrupt === "paused"
+        ? "The assistant's answer is paused."
+        : "The assistant was in the middle of speaking its answer."
+      : "The assistant finished speaking.";
     const signal = AbortSignal.timeout(6000);
     try {
       return await this.deps.providers.classifier.classify({
         utterance: text,
         originalQuestion: question.slice(0, 600),
-        recentlyHeard: heard,
+        recentlyHeard: heard.slice(-400),
         assistantStatus: status,
         hasSuspended: !!this.suspended && this.suspended !== run,
         signal,
@@ -532,6 +562,7 @@ export class Session {
 
   /** Abandon everything in progress (Stop button, "stop" command). */
   private stopAll(): void {
+    this.supersedeUtterances();
     this.clearInterruptTimer();
     this.activity = null;
     if (this.active) this.cancelRun(this.active);
@@ -611,6 +642,7 @@ export class Session {
   private resumeSuspended(): void {
     const run = this.suspended;
     if (!run) return;
+    this.supersedeUtterances();
     this.clearInterruptTimer();
     this.suspended = undefined;
     if (this.active) this.cancelRun(this.active);
@@ -646,6 +678,7 @@ export class Session {
   private playFrom(messageId: string, wordIndex?: number): void {
     const msg = this.messages.find((m) => m.id === messageId && m.role === "assistant");
     if (!msg || !msg.text.trim()) return;
+    this.supersedeUtterances();
     this.clearInterruptTimer();
     if (this.ctx.state === "error") {
       this.pendingRetry = undefined;
@@ -665,9 +698,14 @@ export class Session {
     run.ttsAbort?.abort(); // an in-flight sentence may be from before the jump
     run.seekToWord(wordIndex ?? countWords(msg.heardText ?? ""));
     run.cancelled = false;
+    // Asked to play it, so it's no longer a question in progress: speech during
+    // the lead-in must not merge into (and rewrite) its question.
+    run.heardOnce = true;
     this.active = run;
     this.updateMessage(run, { status: "streaming" });
     this.newEpoch(run.id, false);
+    // Its generation died (e.g. while on hold): restart it, or playback drains what's buffered and sticks.
+    if (run.generationError && !run.generating) void this.generate(run, "continue");
     this.dispatch({ type: "RESUME", target: this.workTarget(run) });
     this.sendState();
     log(this.id, "play_from", { wordIndex: wordIndex ?? null });
@@ -683,6 +721,9 @@ export class Session {
     for (const s of msg.sources ?? []) run.addSource(s);
     run.addSegments([...run.segmenter.push(msg.text), ...run.segmenter.flush()]);
     run.generationComplete = true;
+    // Keep the sentences they heard the first time around as heard.
+    const priorHeard = msg.heardContent ?? (msg.status === "complete" ? msg.text : msg.heardText ?? "");
+    for (const s of run.segments) s.heard = priorHeard.includes(s.text);
     msg.responseId = run.id;
     return run;
   }
@@ -929,6 +970,7 @@ export class Session {
       case "started":
         seg.status = "playing";
         seg.playedOffsetMs = r.offsetMs;
+        run.heardOnce = true;
         if (r.durationMs) seg.durationMs = r.durationMs;
         if (run.resumeFrom?.index === seg.index) run.resumeFrom = undefined;
         if (run.metrics.firstAudioPlayedMs === undefined) {
@@ -951,6 +993,7 @@ export class Session {
           this.send({ type: "notice", message: "A piece of audio could not be played and was skipped." });
         }
         seg.status = "played";
+        if (r.event === "ended") seg.heard = true; // a decode error moves the cursor on, unheard
         if (r.event === "ended" && r.durationMs) seg.durationMs = r.durationMs;
         seg.playedOffsetMs = seg.durationMs ?? seg.playedOffsetMs;
         seg.audio = undefined; // free memory; played audio is never resent
@@ -1073,6 +1116,15 @@ export class Session {
   // -------------------------------------------------------------------------
   // Helpers
 
+  /**
+   * Make any utterance still being classified moot. A user action (Stop, a tap,
+   * Resume) must not be undone when a slow classifier result lands afterwards.
+   */
+  private supersedeUtterances(): void {
+    this.utteranceSeq++;
+    this.utteranceInFlight = false;
+  }
+
   private dispatch(event: MachineEvent): boolean {
     const r = transition(this.ctx, event);
     if (!r.changed) return false;
@@ -1134,6 +1186,9 @@ export class Session {
     if (run.sources.length) msg.sources = run.sources.map((s) => ({ ...s }));
     if (msg.status === "streaming" || msg.status === "failed") msg.heardText = run.heardText();
     Object.assign(msg, patch);
+    // Only carried when it differs from the cursor (skips or failed audio), to keep messages lean.
+    const content = run.heardContent();
+    msg.heardContent = content === run.heardText() ? undefined : content;
     this.send({ type: "message", message: msg });
   }
 

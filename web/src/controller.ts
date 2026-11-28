@@ -248,7 +248,7 @@ class Controller {
     let budget = 100_000;
     const restore: { role: "user" | "assistant"; text: string }[] = [];
     for (const m of messages.slice(-40).reverse()) {
-      const text = m.role === "assistant" && m.status !== "complete" ? m.heardText ?? "" : m.text;
+      const text = m.role === "assistant" ? m.heardContent ?? (m.status === "complete" ? m.text : m.heardText ?? "") : m.text;
       if (!text || budget - text.length < 0) continue;
       budget -= text.length;
       restore.unshift({ role: m.role, text });

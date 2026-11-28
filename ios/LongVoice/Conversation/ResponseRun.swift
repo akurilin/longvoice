@@ -28,6 +28,10 @@ final class SegmentRecord {
     var durationMs: Double?
     var playedOffsetMs: Double = 0
     var sentEpoch: Int?
+    /// Played to its end for the listener at least once. `status` is the playback cursor (a seek marks
+    /// skipped sentences played so they aren't sent); this only records real listening, so seeks and
+    /// decode errors never set it.
+    var heard = false
 
     init(index: Int, text: String) {
         self.index = index
@@ -61,6 +65,9 @@ final class ResponseRun {
 
     var cancelled = false
     var suspended = false
+    /// Sticky: audio of this response has started playing at least once. Unlike `hasHeardAnything()`,
+    /// seeking back to the first sentence doesn't clear it.
+    var heardOnce = false
     var resumeFrom: (index: Int, offsetMs: Double)?
 
     init(kind: ResponseKind, userMessageId: String, assistantMessageId: String, turnEndedAt: Date) {
@@ -106,33 +113,62 @@ final class ResponseRun {
         segments.firstIndex { $0.status != .played } ?? segments.count
     }
 
+    /// The playback cursor as text: everything before the current position plus a proportional part of
+    /// the sentence playing now. Drives the transcript's read cursor and where "Resume" restarts. What was
+    /// really heard is `heardContent()`.
     func heardText() -> String {
         var parts: [String] = []
         for s in segments {
             if s.status == .played {
                 parts.append(s.text)
-            } else if s.status == .playing || (s.playedOffsetMs > 0 && s.status == .ready) {
-                let ratio = (s.durationMs ?? 0) > 0 ? min(1.0, s.playedOffsetMs / (s.durationMs ?? 1)) : 0
-                let words = s.text.split(whereSeparator: \.isWhitespace)
-                let n = Int(floor(Double(words.count) * ratio))
-                if n > 0 {
-                    parts.append(words.prefix(n).joined(separator: " "))
-                }
-                break
             } else {
+                let partial = partiallyPlayed(s)
+                if !partial.isEmpty { parts.append(partial) }
                 break
             }
         }
         return parts.joined(separator: " ")
     }
 
-    /// The previous completed segment and the segment currently playing (excludes future unplayed text).
+    /// What the listener actually heard, for the model's context. Sentences skipped by a seek or lost to a
+    /// decode error are left out, with "…" marking each gap: heard 1–2, tapped 5, heard 5 → "S1 S2 … S5".
+    /// Equals `heardText()` when playback simply ran front to back.
+    func heardContent() -> String {
+        let cursor = firstUnplayedIndex()
+        var out = ""
+        var skipped = false
+        for s in segments {
+            let piece = s.heard ? s.text : (s.index == cursor ? partiallyPlayed(s) : "")
+            if piece.isEmpty {
+                skipped = true
+                continue
+            }
+            out += out.isEmpty ? (skipped ? "… " : "") : (skipped ? " … " : " ")
+            out += piece
+            skipped = false
+        }
+        return out
+    }
+
+    /// The words of the sentence at the cursor that have played so far, in proportion to its audio.
+    private func partiallyPlayed(_ s: SegmentRecord) -> String {
+        guard s.status == .playing || (s.playedOffsetMs > 0 && s.status == .ready) else { return "" }
+        let ratio = (s.durationMs ?? 0) > 0 ? min(1.0, s.playedOffsetMs / (s.durationMs ?? 1)) : 0
+        let words = s.text.split(whereSeparator: \.isWhitespace)
+        let n = Int(floor(Double(words.count) * ratio))
+        return words.prefix(n).joined(separator: " ")
+    }
+
+    /// The sentence just heard and the one playing now, for echo detection. Never includes sentences not yet
+    /// spoken, so a question reusing the answer's upcoming words isn't mistaken for the assistant's own voice.
     func recentlySpokenText() -> String {
         let i = firstUnplayedIndex()
-        let start = max(0, i - 1)
-        let end = min(segments.count, i + 1)
-        guard start < end else { return "" }
-        return segments[start..<end].map(\.text).joined(separator: " ")
+        var parts: [String] = []
+        if i > 0, segments[i - 1].heard { parts.append(segments[i - 1].text) }
+        if i < segments.count, segments[i].status == .playing || segments[i].playedOffsetMs > 0 {
+            parts.append(segments[i].text)
+        }
+        return parts.joined(separator: " ")
     }
 
     func bufferedAheadMs() -> Double {
@@ -168,6 +204,9 @@ final class ResponseRun {
         }
     }
 
+    /// Make playback start at the sentence containing word `wordIndex`. Earlier sentences are skipped over
+    /// (they only move the cursor and don't become `heard`); that sentence and later ones play again,
+    /// reusing audio that's already synthesized. Callers cancel any in-flight synthesis first.
     func seekToWord(_ wordIndex: Int) {
         guard !segments.isEmpty else { return }
         var target = segments.count - 1

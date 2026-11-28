@@ -57,7 +57,7 @@ func buildContext(_ messages: [ConversationMessage], continueMessageId: String? 
             }
             continue
         }
-        let heard = (m.status == .complete ? m.text : (m.heardText ?? "")).trimmingCharacters(in: .whitespacesAndNewlines)
+        let heard = (m.heardContent ?? (m.status == .complete ? m.text : (m.heardText ?? ""))).trimmingCharacters(in: .whitespacesAndNewlines)
         if heard.isEmpty { continue }
         var content = heard
         if m.status == .suspended {

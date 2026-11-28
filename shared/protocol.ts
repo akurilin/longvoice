@@ -52,8 +52,17 @@ export interface ConversationMessage {
   role: "user" | "assistant";
   /** For assistant messages: all text generated so far by the LLM. */
   text: string;
-  /** For assistant messages: the portion the user has actually heard. */
+  /**
+   * For assistant messages: the playback cursor as text, i.e. the answer up to
+   * where listening stopped. Drives the read cursor and "Resume".
+   */
   heardText?: string;
+  /**
+   * For assistant messages: what the user really heard, when that differs from
+   * `heardText` (sentences skipped by tapping ahead, or audio that failed to
+   * play), with "…" marking each gap. Used for the model's context.
+   */
+  heardContent?: string;
   /** Web sources cited or consulted for this assistant message. */
   sources?: SourceCitation[];
   status: MessageStatus;

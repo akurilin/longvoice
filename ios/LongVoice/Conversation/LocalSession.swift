@@ -149,10 +149,12 @@ final class LocalSession {
         if ctx.state == .interrupted && !utteranceInFlight {
             resolveIgnoredInterruption()
         }
+        // A speech-recognition error is moot once the mic is off. Dismissing it would rest in idle with an
+        // answer still held, so an answer in progress lands on Paused instead, ready for Resume.
         if case .stt = pendingRetry {
             pendingRetry = nil
             onErrorCleared()
-            dispatch(.dismissError)
+            if active != nil { dispatch(.retry(target: .paused)) } else { dispatch(.dismissError) }
         }
         dispatch(.micOff)
     }
@@ -198,6 +200,7 @@ final class LocalSession {
 
     func stopAll() {
         guard !destroyed else { return }
+        supersedeUtterances()
         clearInterruptTimer()
         activity = nil
         if let active { cancelRun(active) }
@@ -218,6 +221,7 @@ final class LocalSession {
         guard !destroyed else { return }
         guard let msg = messages.first(where: { $0.id == messageId && $0.role == .assistant }),
               !msg.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        supersedeUtterances()
         clearInterruptTimer()
         if ctx.state == .error {
             pendingRetry = nil
@@ -240,9 +244,16 @@ final class LocalSession {
         run.ttsTask?.cancel()
         run.seekToWord(wordIndex ?? countWords(msg.heardText ?? ""))
         run.cancelled = false
+        // Asked to play it, so it's no longer a question in progress: speech during the lead-in must not
+        // merge into (and rewrite) its question.
+        run.heardOnce = true
         active = run
         updateMessage(run, status: .streaming)
         newEpoch(paused: false)
+        // Its generation died (e.g. while on hold): restart it, or playback drains what's buffered and sticks.
+        if run.generationError != nil && !run.generating {
+            startGenerate(run, mode: .continue)
+        }
         dispatch(.resume(target: workTarget(run)))
         sendState()
         pump()
@@ -330,6 +341,7 @@ final class LocalSession {
             guard ep == epoch, let run = active, let seg = run.segments.first(where: { $0.id == segId }), seg.status != .played else { return }
             seg.status = .playing
             seg.playedOffsetMs = Double(offsetMs)
+            run.heardOnce = true
             if let d = durationMs, d > 0 { seg.durationMs = Double(d) }
             if run.resumeFrom?.index == seg.index { run.resumeFrom = nil }
             if run.metrics.firstAudioPlayedMs == nil {
@@ -350,6 +362,7 @@ final class LocalSession {
         case let .ended(ep, segId, durationMs):
             guard ep == epoch, let run = active, let seg = run.segments.first(where: { $0.id == segId }), seg.status != .played else { return }
             seg.status = .played
+            seg.heard = true // (a decode error, below, moves the cursor on without this)
             if let d = durationMs, d > 0 { seg.durationMs = Double(d) }
             seg.playedOffsetMs = seg.durationMs ?? seg.playedOffsetMs
             seg.audio = nil // free memory once played
@@ -484,12 +497,20 @@ final class LocalSession {
         }
         guard [.processing, .generating, .speaking, .paused].contains(s) else { return }
         guard isSubstantive(text) else { return }
-        if let active, isLikelyEcho(text, recentAssistantText: active.recentlySpokenText()) {
+        if matchCommand(text) == nil && isEchoOfPlayback(text) {
             sessionLog.info("interrupt_skipped_echo state=\(s.rawValue, privacy: .public) text=\(text, privacy: .public)")
             return
         }
         sessionLog.info("interrupt_begin state=\(s.rawValue, privacy: .public) text=\(text, privacy: .public)")
         beginInterruption()
+    }
+
+    /// Speaker echo is only possible while audio is audible, and control commands are exempt (checked by
+    /// callers): "hold on" must pause even if the answer just said those words.
+    private func isEchoOfPlayback(_ text: String) -> Bool {
+        guard let active else { return false }
+        let audible = ctx.state == .speaking || (ctx.state == .interrupted && ctx.beforeInterrupt == .speaking)
+        return audible && isLikelyEcho(text, recentAssistantText: active.recentlySpokenText())
     }
 
     private func beginInterruption() {
@@ -541,18 +562,24 @@ final class LocalSession {
         clearInterruptTimer()
         let run = active
 
-        if source == .voice && (!isSubstantive(text) || (run != nil && isLikelyEcho(text, recentAssistantText: run!.recentlySpokenText()))) {
+        if source == .voice && !isSubstantive(text) {
             if ctx.state == .interrupted { resolveIgnoredInterruption() }
             return
         }
         if ctx.state == .error, case .stt = pendingRetry { return }
 
         if let command = matchCommand(text) {
-            applyCommand(command, text: text)
+            applyCommand(command, source: source, text: text)
+            return
+        }
+        if source == .voice && isEchoOfPlayback(text) {
+            if ctx.state == .interrupted { resolveIgnoredInterruption() }
             return
         }
 
-        if let run, !run.hasHeardAnything() {
+        // Nothing of the current response has ever played: the user is still forming their question.
+        // Merge and regenerate. (Sticky, so replaying an old answer from its first sentence never merges.)
+        if let run, !run.heardOnce {
             mergeIntoCurrentTurn(run, text: text)
             return
         }
@@ -567,7 +594,7 @@ final class LocalSession {
         }
 
         utteranceInFlight = true
-        let intent = await classify(text: text, run: (run ?? suspended)!)
+        let intent = await classify(text: text)
         if token == utteranceSeq { utteranceInFlight = false }
         guard token == utteranceSeq, !destroyed else { return }
         sessionLog.info("interruption intent=\(intent.rawValue, privacy: .public)")
@@ -578,11 +605,11 @@ final class LocalSession {
             if source == .text { startClarification(text); return }
             if ctx.state == .interrupted { resolveIgnoredInterruption() }
         case .pause:
-            applyCommand(.pause, text: text)
+            applyCommand(.pause, source: source, text: text)
         case .resume:
-            applyCommand(.resume, text: text)
+            applyCommand(.resume, source: source, text: text)
         case .stop:
-            applyCommand(.stop, text: text)
+            applyCommand(.stop, source: source, text: text)
         case .clarification:
             startClarification(text)
         case .redirect:
@@ -590,23 +617,32 @@ final class LocalSession {
         }
     }
 
-    private func classify(text: String, run: ResponseRun) async -> InterruptionIntent {
-        let question = messages.first(where: { $0.id == run.userMessageId })?.text ?? ""
+    /// Classify an utterance against what the listener is engaged with: the answer playing now or, with
+    /// nothing playing, the latest exchange (e.g. a finished clarification while the original answer waits
+    /// on hold), not the on-hold answer's original question.
+    private func classify(text: String) async -> InterruptionIntent {
+        let question: String
+        let heard: String
         let status: String
-        if active === run {
+        if let run = active {
+            question = messages.first(where: { $0.id == run.userMessageId })?.text ?? ""
+            heard = run.heardText()
             status = (ctx.state == .paused || ctx.beforeInterrupt == .paused)
                 ? "The assistant's answer is paused."
                 : "The assistant was in the middle of speaking its answer."
         } else {
+            let ai = messages.lastIndex(where: { $0.role == .assistant })
+            let answer = ai.map { messages[$0] }
+            question = messages[..<(ai ?? 0)].last(where: { $0.role == .user })?.text ?? ""
+            heard = answer.map { $0.heardContent ?? ($0.status == .complete ? $0.text : ($0.heardText ?? "")) } ?? ""
             status = "The assistant finished speaking."
         }
-        let heard = String(((active?.heardText().isEmpty == false ? active?.heardText() : nil) ?? run.heardText()).suffix(400))
         let req = ClassifyRequest(
             utterance: text,
             originalQuestion: String(question.prefix(600)),
-            recentlyHeard: heard,
+            recentlyHeard: String(heard.suffix(400)),
             assistantStatus: status,
-            hasSuspended: suspended != nil && suspended !== run
+            hasSuspended: suspended != nil && suspended !== active
         )
         do {
             return try await classifier.classify(req)
@@ -616,7 +652,7 @@ final class LocalSession {
         }
     }
 
-    private func applyCommand(_ cmd: ControlCommand, text: String) {
+    private func applyCommand(_ cmd: ControlCommand, source: UtteranceSource, text: String) {
         let run = active
         let s = ctx.state
         switch cmd {
@@ -625,7 +661,9 @@ final class LocalSession {
             else if s == .interrupted { resolveIgnoredInterruption() }
         case .resume:
             if run != nil && (s == .paused || (s == .interrupted && ctx.beforeInterrupt == .paused)) {
-                resumeActive(fromSegmentStart: true)
+                // A spoken "continue" restarts the sentence (the listener's own voice talked over it);
+                // a typed one resumes in place, matching the Resume button.
+                resumeActive(fromSegmentStart: source == .voice)
                 return
             }
             if suspended != nil {
@@ -721,6 +759,7 @@ final class LocalSession {
 
     private func resumeSuspended() {
         guard let run = suspended else { return }
+        supersedeUtterances()
         clearInterruptTimer()
         suspended = nil
         if let active { cancelRun(active) }
@@ -754,6 +793,9 @@ final class LocalSession {
         for s in msg.sources ?? [] { run.addSource(s) }
         run.addSegments(run.segmenter.push(msg.text) + run.segmenter.flush())
         run.generationComplete = true
+        // Keep the sentences they heard the first time around as heard.
+        let priorHeard = msg.heardContent ?? (msg.status == .complete ? msg.text : (msg.heardText ?? ""))
+        for s in run.segments { s.heard = priorHeard.contains(s.text) }
         if let i = messages.firstIndex(where: { $0.id == msg.id }) {
             messages[i].responseId = run.id
         }
@@ -1016,6 +1058,13 @@ final class LocalSession {
 
     // MARK: - Helpers
 
+    /// Make any utterance still being classified moot. A user action (Stop, a tap, Resume) must not be
+    /// undone when a slow classifier result lands afterwards.
+    private func supersedeUtterances() {
+        utteranceSeq += 1
+        utteranceInFlight = false
+    }
+
     @discardableResult
     private func dispatch(_ event: MachineEvent) -> Bool {
         let r = transition(ctx, event)
@@ -1092,6 +1141,9 @@ final class LocalSession {
         }
         if let status { msg.status = status }
         if let heardText { msg.heardText = heardText }
+        // Only carried when it differs from the cursor (skips or failed audio), to keep messages lean.
+        let content = run.heardContent()
+        msg.heardContent = content == run.heardText() ? nil : content
         messages[idx] = msg
         onMessage(msg)
     }

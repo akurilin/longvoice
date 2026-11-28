@@ -35,6 +35,12 @@ export interface SegmentRecord {
   playedOffsetMs: number;
   /** Playback epoch in which this segment's audio was sent to the client. */
   sentEpoch?: number;
+  /**
+   * Played to its end for the listener at least once. `status` is the playback
+   * cursor (a seek marks skipped sentences "played" so they aren't sent); this
+   * only records real listening, so seeks and decode errors never set it.
+   */
+  heard: boolean;
 }
 
 export type ResponseKind = "answer" | "clarification";
@@ -57,6 +63,11 @@ export class ResponseRun {
 
   cancelled = false;
   suspended = false;
+  /**
+   * Sticky: audio of this response has started playing at least once. Unlike
+   * `hasHeardAnything()`, seeking back to the first sentence doesn't clear it.
+   */
+  heardOnce = false;
   /** Where playback restarts after a resume/reset (applies to the first segment sent). */
   resumeFrom?: { index: number; offsetMs: number };
 
@@ -92,6 +103,7 @@ export class ResponseRun {
       text,
       status: "queued" as const,
       playedOffsetMs: 0,
+      heard: false,
     }));
     for (const seg of added) {
       seg.index = this.segments.length;
@@ -110,29 +122,68 @@ export class ResponseRun {
     return i === -1 ? this.segments.length : i;
   }
 
-  /** What the user has actually heard (played segments + proportional part of the current one). */
+  /**
+   * The playback cursor as text: everything before the current position plus a
+   * proportional part of the sentence playing now. Drives the transcript's read
+   * cursor and where "Resume" restarts. What was really heard is `heardContent()`.
+   */
   heardText(): string {
     const parts: string[] = [];
     for (const s of this.segments) {
       if (s.status === "played") parts.push(s.text);
-      else if (s.status === "playing" || (s.playedOffsetMs > 0 && s.status === "ready")) {
-        const ratio = s.durationMs ? Math.min(1, s.playedOffsetMs / s.durationMs) : 0;
-        const words = s.text.split(/\s+/);
-        const n = Math.floor(words.length * ratio);
-        if (n > 0) parts.push(words.slice(0, n).join(" "));
+      else {
+        const partial = this.partiallyPlayed(s);
+        if (partial) parts.push(partial);
         break;
-      } else break;
+      }
     }
     return parts.join(" ");
   }
 
-  /** Text around the current playback position, used for echo detection. */
+  /**
+   * What the listener actually heard, for the model's context. Sentences skipped
+   * by a seek or lost to a decode error are left out, with "…" marking each gap:
+   * heard 1–2, tapped 5, heard 5 → "S1 S2 … S5". Equals `heardText()` when
+   * playback simply ran front to back.
+   */
+  heardContent(): string {
+    const cursor = this.firstUnplayedIndex();
+    let out = "";
+    let skipped = false;
+    for (const s of this.segments) {
+      const piece = s.heard ? s.text : s.index === cursor ? this.partiallyPlayed(s) : "";
+      if (!piece) {
+        skipped = true;
+        continue;
+      }
+      out += out ? (skipped ? " … " : " ") : skipped ? "… " : "";
+      out += piece;
+      skipped = false;
+    }
+    return out;
+  }
+
+  /** The words of the sentence at the cursor that have played so far, in proportion to its audio. */
+  private partiallyPlayed(s: SegmentRecord): string {
+    if (s.status !== "playing" && !(s.playedOffsetMs > 0 && s.status === "ready")) return "";
+    const ratio = s.durationMs ? Math.min(1, s.playedOffsetMs / s.durationMs) : 0;
+    const words = s.text.split(/\s+/);
+    return words.slice(0, Math.floor(words.length * ratio)).join(" ");
+  }
+
+  /**
+   * The sentence just heard and the one playing now, for echo detection. Never
+   * includes sentences not yet spoken, so a question reusing the answer's
+   * upcoming words isn't mistaken for the assistant's own voice.
+   */
   recentlySpokenText(): string {
     const i = this.firstUnplayedIndex();
-    return this.segments
-      .slice(Math.max(0, i - 1), i + 2)
-      .map((s) => s.text)
-      .join(" ");
+    const prev = this.segments[i - 1];
+    const cur = this.segments[i];
+    const parts: string[] = [];
+    if (prev?.heard) parts.push(prev.text);
+    if (cur && (cur.status === "playing" || cur.playedOffsetMs > 0)) parts.push(cur.text);
+    return parts.join(" ");
   }
 
   /** Milliseconds of synthesized audio not yet played. */
@@ -179,8 +230,9 @@ export class ResponseRun {
   /**
    * Make playback start at the sentence containing word `wordIndex` (counted
    * across the whole answer, the same way the transcript counts words).
-   * Earlier sentences count as heard; that sentence and later ones play again,
+   * Earlier sentences are skipped over; that sentence and later ones play again,
    * reusing audio that's already synthesized. Past the end → the last sentence.
+   * Skipped sentences only move the cursor: they don't become `heard`.
    * Callers abort any in-flight synthesis first.
    */
   seekToWord(wordIndex: number): void {

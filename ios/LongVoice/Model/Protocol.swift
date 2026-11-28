@@ -76,13 +76,18 @@ struct ConversationMessage: Codable, Identifiable, Equatable {
     var role: MessageRole
     /// For assistant messages: all text generated so far.
     var text: String
-    /// For assistant messages: the portion the listener has actually heard.
+    /// For assistant messages: the playback cursor as text, i.e. the answer up to where listening
+    /// stopped. Drives the read cursor and "Resume".
     var heardText: String?
     var sources: [SourceCitation]?
     var status: MessageStatus
     var responseId: String?
     var kind: String?
     var createdAt: Double
+    /// For assistant messages: what the listener really heard, when that differs from `heardText`
+    /// (sentences skipped by tapping ahead, or audio that failed to play), with "…" marking each gap.
+    /// Used for the model's context.
+    var heardContent: String? = nil
 }
 
 struct VoiceOption: Codable, Hashable, Identifiable {

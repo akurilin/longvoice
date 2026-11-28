@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { CLARIFICATION_NOTE, CONTINUATION_NOTE } from "../server/conversation/prompts";
 import type { ConversationMessage } from "../shared/protocol";
+import { HeuristicClassifier } from "../server/providers/openai";
+import type { ClassifyRequest } from "../server/providers/types";
 import { createHarness, tick, waitFor, type Harness } from "./helpers";
 
 const ANSWER = [
@@ -252,11 +254,40 @@ describe("session pipeline (mocked providers)", () => {
     expect(h.session.state).toBe("speaking");
 
     // The assistant's own sentence picked up by the mic.
-    const playing = h.session.active!.segments[1];
-    h.stt.events!.onPartial(playing.text.split(" ").slice(0, 6).join(" "));
+    await waitFor(() => h.client.playable().length > 1);
+    const second = h.client.playable()[1];
+    await h.session.handleMessage({ type: "playback", event: "started", epoch: second.epoch, segmentId: second.segmentId, offsetMs: 0 });
+    h.stt.events!.onPartial(second.text.split(" ").slice(0, 6).join(" "));
     await tick(10);
     expect(h.session.state).toBe("speaking");
     expect(h.client.held).toBe(false);
+  });
+
+  it("only treats words already spoken as echo, and never filters commands or paused speech", async () => {
+    const h = await createHarness();
+    h.llm.queue({ deltas: ANSWER });
+    await startMic(h);
+    await askAndWaitForAudio(h);
+    await waitFor(() => h.session.active?.generationComplete === true, 2000, "generation");
+    await h.play(h.client.playable()[0]);
+
+    // A question reusing the words of a sentence that hasn't played yet is the listener, not echo.
+    const upcoming = h.session.active!.segments[2].text.split(" ").slice(0, 6).join(" ");
+    h.stt.events!.onPartial(upcoming);
+    expect(h.session.state).toBe("interrupted");
+    h.stt.events!.onEndOfTurn();
+    expect(h.session.state).toBe("speaking");
+
+    // "Hold on" pauses even when the answer itself just said those words.
+    const run = h.session.active!;
+    run.segments[0].text = "Hold on, the story is longer than it seems.";
+    h.stt.say("Hold on.");
+    await waitFor(() => h.session.state === "paused", 1000, "paused by command");
+
+    // While paused nothing is playing, so repeating the answer's words is a real follow-up.
+    h.llm.queue({ deltas: ["That means the change was gradual. "] });
+    h.stt.say(ANSWER[0]);
+    await waitFor(() => h.llm.requests.length === 2, 1000, "follow-up request");
   });
 
   it("resumes playback when a suspected interruption turns out to be nothing", async () => {
@@ -576,5 +607,136 @@ describe("session pipeline (mocked providers)", () => {
     await tick(30);
     // At 3x speed, target buffer is 12,000 ms (3 * 4,000 ms) so TTS stays ahead of faster playback.
     expect(h.session.active!.bufferedAheadMs()).toBeGreaterThanOrEqual(12000);
+  });
+
+  it("never merges speech into an old question while replaying its answer from the first sentence", async () => {
+    const h = await createHarness();
+    h.llm.queue({ deltas: ANSWER });
+    await startMic(h);
+    await askAndWaitForAudio(h);
+    await h.playAll();
+    await waitFor(() => messages(h)[1].status === "complete", 2000, "first answer");
+    const [question, answer] = messages(h);
+
+    // Tap sentence 1 and speak during the TTS lead-in, before any audio has started.
+    await h.session.handleMessage({ type: "play_from", messageId: answer.id, wordIndex: 0 });
+    h.llm.queue({ deltas: ["Greece fell for different reasons. "] });
+    await h.session.handleMessage({ type: "text_input", text: "And what about ancient Greece?" });
+    await waitFor(() => h.llm.requests.length === 2, 1000, "follow-up request");
+
+    expect(question.text).toBe("Why did the Roman Republic collapse?");
+    expect(messages(h).some((m) => m.id === answer.id)).toBe(true);
+  });
+
+  it("a late classifier result can't undo Stop", async () => {
+    const slow = { classify: async (req: ClassifyRequest) => (await tick(60), new HeuristicClassifier().classify(req)) };
+    const h = await createHarness({ classifier: slow });
+    h.llm.queue({ deltas: ANSWER });
+    await startMic(h);
+    await askAndWaitForAudio(h);
+    await h.play(h.client.playable()[0]);
+
+    h.stt.say("Let's talk about volcanoes instead.");
+    await h.session.handleMessage({ type: "stop" });
+    await tick(120);
+    expect(h.llm.requests.length).toBe(1);
+    expect(h.session.active).toBeUndefined();
+    expect(h.session.state).toBe("listening");
+  });
+
+  it("tapping an on-hold answer whose generation failed restarts generation", async () => {
+    const h = await createHarness();
+    h.llm.queue({ deltas: ANSWER, delayMs: 40, failAfter: 3 });
+    await startMic(h);
+    await askAndWaitForAudio(h);
+    await h.play(h.client.playable()[0]);
+    h.llm.queue({ deltas: ["Land inequality means a few families owned most farmland. "] });
+    h.stt.say("Can you explain that in more detail?");
+    await waitFor(() => h.llm.requests.length === 2, 1000, "clarification request");
+    const original = messages(h)[1];
+    await waitFor(() => !!h.session.suspended?.generationError, 2000, "original fails on hold");
+
+    h.llm.queue({ deltas: ["Eventually civil war made one-man rule seem like the only way out. "] });
+    await h.session.handleMessage({ type: "play_from", messageId: original.id });
+    await waitFor(() => h.llm.requests.length === 3, 1000, "continuation request");
+    expect(h.llm.requests[2].instructions).toContain(CONTINUATION_NOTE);
+    await h.playAll();
+    await waitFor(() => original.status === "complete", 2000, "original completes");
+    expect(original.text).toContain("one-man rule");
+  });
+
+  it("End live after a speech-recognition failure leaves the answer paused, not stranded", async () => {
+    const h = await createHarness();
+    h.llm.queue({ deltas: ANSWER });
+    await startMic(h);
+    await askAndWaitForAudio(h);
+    await h.play(h.client.playable()[0]);
+
+    h.stt.failOpen = true;
+    h.stt.events!.onError(new Error("socket closed"));
+    await waitFor(() => h.session.state === "error", 1000, "stt error");
+    await h.session.handleMessage({ type: "end_session" });
+    expect(h.session.state).toBe("paused");
+    expect(h.session.active).toBeDefined();
+
+    await h.session.handleMessage({ type: "resume" });
+    expect(h.session.state).toBe("speaking");
+    await h.playAll();
+    expect(messages(h)[1].status).toBe("complete");
+  });
+
+  it("classifies follow-ups against the finished clarification, not the on-hold answer's question", async () => {
+    const seen: ClassifyRequest[] = [];
+    const recording = { classify: async (req: ClassifyRequest) => (seen.push(req), new HeuristicClassifier().classify(req)) };
+    const h = await createHarness({ classifier: recording });
+    h.llm.queue({ deltas: ANSWER });
+    await startMic(h);
+    await askAndWaitForAudio(h);
+    await h.play(h.client.playable()[0]);
+
+    const clarification = "Land inequality means a few families owned most farmland. ";
+    h.llm.queue({ deltas: [clarification] });
+    h.stt.say("Can you explain that in more detail?");
+    await waitFor(() => h.llm.requests.length === 2, 1000, "clarification request");
+    await waitFor(() => h.client.playable().length > 0, 1000, "clarification audio");
+    await h.playAll();
+    await waitFor(() => h.session.state === "listening" && !!h.session.suspended, 1000, "clarification done");
+
+    h.stt.say("Why did they own so much of it?");
+    await waitFor(() => seen.length === 2, 1000, "second classification");
+    expect(seen[1]).toMatchObject({
+      originalQuestion: "Can you explain that in more detail?",
+      recentlyHeard: clarification,
+      hasSuspended: true,
+    });
+  });
+
+  it("tells the model only what was really heard after skipping ahead or failed audio", async () => {
+    const h = await createHarness();
+    const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
+    h.llm.queue({ deltas: ANSWER });
+    await startMic(h);
+    await askAndWaitForAudio(h);
+    await waitFor(() => h.session.active?.generationComplete === true, 2000, "generation");
+    const s = h.session.active!.segments.map((x) => x.text);
+    const answer = messages(h)[1];
+
+    // Hear the first segment, jump to the third, hear it, then the last fails to decode.
+    expect(s).toHaveLength(4);
+    await h.play(h.client.playable()[0]);
+    const startOfThird = s.slice(0, 2).reduce((n, t) => n + words(t), 0);
+    await h.session.handleMessage({ type: "play_from", messageId: answer.id, wordIndex: startOfThird });
+    await waitFor(() => h.client.playable().length > 0, 2000, "audio after jump");
+    await h.play(h.client.playable()[0]);
+    await waitFor(() => h.client.playable().length > 1, 2000, "last segment audio");
+    const last = h.client.playable()[1];
+    await h.session.handleMessage({ type: "playback", event: "error", epoch: last.epoch, segmentId: last.segmentId, message: "decode" });
+    await waitFor(() => answer.status === "complete", 1000, "complete");
+
+    expect(answer.heardContent).toBe(`${s[0]} … ${s[2]}`);
+    h.llm.queue({ deltas: ["Sure. "] });
+    await h.session.handleMessage({ type: "text_input", text: "What happened next?" });
+    await waitFor(() => h.llm.requests.length === 2, 1000, "next request");
+    expect(h.llm.requests[1].input[1]).toEqual({ role: "assistant", content: `${s[0]} … ${s[2]}` });
   });
 });

@@ -35,7 +35,14 @@ struct SttEvents {
 protocol SttStream: AnyObject {
     /// 16 kHz mono PCM16 little-endian.
     func sendAudio(_ pcm: Data)
+    /// Whether the assistant is currently playing audio over an open-air route (used by on-device
+    /// endpointing so faint echo doesn't hold a turn open).
+    func setAssistantPlaying(_ playing: Bool)
     func close()
+}
+
+extension SttStream {
+    func setAssistantPlaying(_ playing: Bool) {}
 }
 
 /// A speech-to-text backend the session can open streams on.

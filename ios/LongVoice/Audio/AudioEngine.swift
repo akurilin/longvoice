@@ -26,18 +26,41 @@ final class AudioEngine {
     private(set) var playerNode = AVAudioPlayerNode()
     private(set) var timePitch = AVAudioUnitTimePitch()
     private(set) var live = false
+    /// Whether the active route can leak speaker output back into the microphone.
+    private(set) var openAirRoute = true
 
     /// 50 ms of 16 kHz mono PCM16 plus its RMS level. Main queue.
     var onMicChunk: (Data, Float) -> Void = { _, _ in }
     /// The engine is about to be torn down / was rebuilt (player saves and restores its position).
     var willRebuild: () -> Void = {}
     var didRebuild: () -> Void = {}
+    /// Active audio route changed (passes the updated `openAirRoute` flag).
+    var onRouteChange: (Bool) -> Void = { _ in }
+    /// Fired when a live voice-processing engine starts or restarts and needs initial AEC convergence.
+    var onVpioCold: () -> Void = {}
     /// A phone call, Siri or another app took the audio.
     var onInterruption: () -> Void = {}
     /// The audio interruption ended; `shouldResume` is true when iOS recommends resuming playback.
     var onInterruptionEnded: (_ shouldResume: Bool) -> Void = { _ in }
     /// Headphones unplugged or a Bluetooth device dropped: pause instead of blasting the speaker.
     var onOutputLost: () -> Void = {}
+
+    /// Whether the active route can leak speaker output back into the microphone.
+    /// Wired headphones, earpiece, LE audio, and paired Bluetooth/car headsets have their own pickup
+    /// or AEC; built-in speaker and ambiguous outputs (A2DP speaker, AirPlay, USB DAC) count as open-air.
+    static func isOpenAirRoute(_ route: AVAudioSessionRouteDescription) -> Bool {
+        guard !route.inputs.isEmpty else { return false }
+        return route.outputs.contains { output in
+            switch output.portType {
+            case .headphones, .builtInReceiver, .bluetoothLE:
+                return false
+            case .bluetoothHFP, .carAudio:
+                return !route.inputs.contains { $0.portType == output.portType }
+            default:
+                return true
+            }
+        }
+    }
 
     private var keepAliveNode = AVAudioPlayerNode()
     private var keepAliveActive = false
@@ -75,8 +98,10 @@ final class AudioEngine {
             self?.handleInterruption(note)
         })
         observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] note in
+            guard let self else { return }
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
-            if reason == .oldDeviceUnavailable { self?.onOutputLost() }
+            self.refreshRoute(context: "route_change(\(reason?.rawValue ?? 0))")
+            if reason == .oldDeviceUnavailable { self.onOutputLost() }
         })
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
             self?.handleConfigurationChange(note)
@@ -145,8 +170,19 @@ final class AudioEngine {
         willRebuild()
         do {
             try AVAudioSession.sharedInstance().setActive(true)
+            if micTapInstalled {
+                engine.inputNode.removeTap(onBus: 0)
+                micTapInstalled = false
+            }
+            if live && fakeMic == nil {
+                try installMicTap(on: engine.inputNode)
+                micTapInstalled = true
+            }
+            engine.prepare()
             try engine.start()
             applyKeepAlive()
+            refreshRoute(context: "config_restart")
+            if live { onVpioCold() }
             didRebuild()
         } catch {
             audioLog.error("engine restart failed (\(error, privacy: .public)); rebuilding if cooldown passed")
@@ -173,8 +209,9 @@ final class AudioEngine {
 
         let session = AVAudioSession.sharedInstance()
         if wantLive {
-            // HFP lets AirPods be the mic; A2DP keeps output high quality when the iPhone's own mic is used.
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP, .allowBluetoothHFP])
+            // Voice-processing IO implicitly selects `.voiceChat`; requesting it up front keeps
+            // the session mode honest and avoids a mode-change stop/restart right after engine.start().
+            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothA2DP, .allowBluetoothHFP])
         } else {
             // Spoken-audio mode: other apps pause (not duck) us, like a podcast app.
             try session.setCategory(.playback, mode: .spokenAudio)
@@ -226,8 +263,27 @@ final class AudioEngine {
         timePitch = pitch
         keepAliveNode = keepAlive
         live = wantLive
+        refreshRoute(context: wantLive ? "rebuild_live" : "rebuild_playback")
         applyKeepAlive()
+        if wantLive { onVpioCold() }
         didRebuild()
+    }
+
+    private func refreshRoute(context: String) {
+        let session = AVAudioSession.sharedInstance()
+        let nextOpenAir = (fakeMic?.mixesEcho == true) ? true : Self.isOpenAirRoute(session.currentRoute)
+        let changed = nextOpenAir != openAirRoute
+        openAirRoute = nextOpenAir
+
+        let inputs = session.currentRoute.inputs.map(\.portType.rawValue).joined(separator: ",")
+        let outputs = session.currentRoute.outputs.map(\.portType.rawValue).joined(separator: ",")
+        let vp = micTapInstalled ? engine.inputNode.isVoiceProcessingEnabled : false
+        let agc = micTapInstalled ? engine.inputNode.isVoiceProcessingAGCEnabled : false
+        let outLatMs = Int((engine.outputNode.presentationLatency * 1_000).rounded())
+        let sessionOutLatMs = Int((session.outputLatency * 1_000).rounded())
+        audioLog.info("audio_state ctx=\(context, privacy: .public) live=\(self.live) mode=\(session.mode.rawValue, privacy: .public) vp=\(vp) agc=\(agc) in=[\(inputs, privacy: .public)] out=[\(outputs, privacy: .public)] openAir=\(nextOpenAir) outLatMs=\(outLatMs) sessionOutLatMs=\(sessionOutLatMs)")
+
+        if changed { onRouteChange(nextOpenAir) }
     }
 
     private func installMicTap(on input: AVAudioInputNode) throws {

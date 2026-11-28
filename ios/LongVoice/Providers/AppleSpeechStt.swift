@@ -159,6 +159,7 @@ private final class AppleSpeechConnection: SttStream {
     private var startTask: Task<Void, Never>?
     private var resultsTask: Task<Void, Never>?
     private var closed = false
+    private var assistantPlaying = false
     private var vad = LocalVad()
     /// Unfinalized text of the current utterance (replaced on every volatile result).
     private var volatileText = ""
@@ -228,6 +229,10 @@ private final class AppleSpeechConnection: SttStream {
         input.yield(AnalyzerInput(buffer: converted))
     }
 
+    func setAssistantPlaying(_ playing: Bool) {
+        MainActor.assumeIsolated { assistantPlaying = playing }
+    }
+
     func close() {
         guard !closed else { return }
         closed = true
@@ -272,7 +277,7 @@ private final class AppleSpeechConnection: SttStream {
     @MainActor
     private func trackSilence(frames: Int64, rms: Float) {
         samplesFed += frames
-        _ = vad.update(rms: rms, assistantPlaying: false)
+        _ = vad.update(rms: rms, assistantPlaying: assistantPlaying)
         quietSamples = vad.below > 0 ? quietSamples + frames : 0
         guard turnHasWords, !endingTurn else { return }
         let sinceWords = samplesFed - lastWordsAt

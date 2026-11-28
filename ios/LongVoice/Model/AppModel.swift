@@ -32,11 +32,12 @@ final class AppModel {
 
     private static let keptMetrics = 5
     private static let noticeSeconds = 4.5
-    /// Keep the volume ducked a moment after local speech stops, so it doesn't pump between words.
-    private static let unduckDelay = 0.6
-    /// Don't duck for this long after playback starts: on speaker the assistant's own voice leaks
-    /// into the mic until echo cancellation adapts, which would dip the first words of every answer.
-    private static let duckGuardSeconds: TimeInterval = 3
+    /// Drop open-air mic chunks briefly on the very first playback onset of a cold voice-processing
+    /// engine while Apple's AEC converges (measured ~0.5–1.1 s on iPhone speaker; warm VPIO leaks ~0).
+    private static let coldVpioGateSeconds: TimeInterval = 1.15
+    /// Keep Live Voice listening after a voice "pause" / "hold on" so the listener can say "continue",
+    /// then turn the mic off automatically. Manual Pause tears down immediately.
+    private static let voicePauseGraceSeconds: TimeInterval = 30
 
     var state: SessionState = .idle
     var activity: SessionActivity?
@@ -70,7 +71,7 @@ final class AppModel {
     @ObservationIgnored private var session: LocalSession!
     @ObservationIgnored private var voices: [VoiceOption] = []
     @ObservationIgnored private var vad = LocalVad()
-    @ObservationIgnored private var unduckWork: DispatchWorkItem?
+    @ObservationIgnored private var voicePauseWork: DispatchWorkItem?
     @ObservationIgnored private var noticeWork: DispatchWorkItem?
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
@@ -92,10 +93,19 @@ final class AppModel {
 
         player.report = { [unowned self] in self.session.onPlayback($0) }
         player.onPlayingChange = { [unowned self] playing in
-            self.playingSince = playing ? Date() : nil
+            self.syncPlaybackToSession()
             self.updateNowPlaying()
         }
+        player.onAudioOnset = { [unowned self] reason in
+            self.onAudioOnset(reason: reason)
+        }
         audio.onMicChunk = { [unowned self] in self.onMicChunk($0, rms: $1) }
+        audio.onRouteChange = { [unowned self] _ in
+            self.syncPlaybackToSession()
+        }
+        audio.onVpioCold = { [unowned self] in
+            self.vpioNeedsConvergence = true
+        }
         audio.onInterruption = { [unowned self] in
             if self.player.isPlaying {
                 self.pausedByInterruption = true
@@ -176,10 +186,12 @@ final class AppModel {
     }
 
     func endLive() {
+        cancelVoicePauseGrace()
         resumeLiveOnResume = false
         micOn = false
         partial = ""
         level = 0
+        coldGateUntil = 0
         try? audio.setLive(false)
         session.endSession()
         updateBackgroundExecution()
@@ -193,12 +205,14 @@ final class AppModel {
     }
 
     func pause() {
+        cancelVoicePauseGrace()
         player.pause()
         session.userPause()
         suspendLiveForPlaybackControl()
     }
 
     func resume() {
+        cancelVoicePauseGrace()
         restoreLiveIfNeeded()
         session.userResume()
     }
@@ -206,6 +220,7 @@ final class AppModel {
     /// Read an answer aloud from the sentence starting at `wordIndex`, or with no index, from where
     /// the listener stopped hearing it.
     func playFrom(_ messageId: String, wordIndex: Int? = nil) {
+        cancelVoicePauseGrace()
         restoreLiveIfNeeded()
         audio.ensureRunning()
         session.playFrom(messageId: messageId, wordIndex: wordIndex)
@@ -215,7 +230,9 @@ final class AppModel {
     func resetSession() {
         let keepMic = micOn
         let currentSettings = settings ?? appConfig.defaultSettings
+        cancelVoicePauseGrace()
         resumeLiveOnResume = false
+        coldGateUntil = 0
         player.reset(epoch: 0, paused: true)
         session?.destroy()
         messages = []
@@ -380,15 +397,37 @@ final class AppModel {
 
     /// Stop Live Voice (mic + STT) when playback is paused or stopped, remembering to bring it back on resume.
     private func suspendLiveForPlaybackControl() {
+        cancelVoicePauseGrace()
         guard micOn else { return }
         resumeLiveOnResume = true
         micOn = false
         partial = ""
         level = 0
+        coldGateUntil = 0
         try? audio.setLive(false)
         session.endSession()
         updateBackgroundExecution()
         updateNowPlaying()
+    }
+
+    /// Keep Live Voice active for a short grace window after a voice "pause"/"hold on" so
+    /// saying "continue" works hands-free, then tear down as usual.
+    private func scheduleVoicePauseGrace() {
+        guard voicePauseWork == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.voicePauseWork = nil
+            guard self.state == .paused && self.micOn else { return }
+            audioLog.info("voice_pause_grace_expired")
+            self.suspendLiveForPlaybackControl()
+        }
+        voicePauseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.voicePauseGraceSeconds, execute: work)
+    }
+
+    private func cancelVoicePauseGrace() {
+        voicePauseWork?.cancel()
+        voicePauseWork = nil
     }
 
     /// Restore Live Voice when resuming playback after a pause or stop.
@@ -468,7 +507,9 @@ final class AppModel {
             self.hasSuspended = suspended
             self.activity = act
             if st == .paused && self.micOn {
-                self.suspendLiveForPlaybackControl()
+                self.scheduleVoicePauseGrace()
+            } else if st != .paused {
+                self.cancelVoicePauseGrace()
             }
             self.updateBackgroundExecution()
             self.updateNowPlaying()
@@ -522,6 +563,7 @@ final class AppModel {
             self.metrics = Array((self.metrics + [m]).suffix(Self.keptMetrics))
         }
         session = s
+        syncPlaybackToSession()
     }
 
     private func makeSttProvider() -> any SttProvider {
@@ -607,28 +649,42 @@ final class AppModel {
     // MARK: - Audio glue
 
     @ObservationIgnored private var micChunks = 0
-    @ObservationIgnored private var playingSince: Date?
+    @ObservationIgnored private var vpioNeedsConvergence = true
+    @ObservationIgnored private var coldGateUntil: TimeInterval = 0
+
+    private func syncPlaybackToSession() {
+        guard let session else { return }
+        session.setAssistantPlaying(player.isPlaying && audio.openAirRoute)
+    }
+
+    private func onAudioOnset(reason: String) {
+        guard audio.live else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let shouldGate = audio.openAirRoute && vpioNeedsConvergence && !vad.speaking
+        if shouldGate {
+            coldGateUntil = now + Self.coldVpioGateSeconds
+        }
+        audioLog.info("onset_start reason=\(reason, privacy: .public) openAir=\(self.audio.openAirRoute) cold=\(self.vpioNeedsConvergence) gate=\(shouldGate) state=\(self.state.rawValue, privacy: .public)")
+    }
 
     private func onMicChunk(_ pcm: Data, rms: Float) {
         micChunks += 1
         if micChunks % 40 == 1 { audioLog.info("mic chunk #\(self.micChunks) bytes=\(pcm.count) rms=\(rms) micOn=\(self.micOn)") }
         guard micOn else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let playing = player.isPlaying
+        let openAir = audio.openAirRoute
+        if coldGateUntil > 0 && now >= coldGateUntil {
+            coldGateUntil = 0
+            if playing { vpioNeedsConvergence = false }
+        }
+        if openAir && playing && now < coldGateUntil {
+            level = 0
+            return
+        }
         session.handleAudio(pcm)
         level = rms
-        let playing = player.isPlaying
-        // Instant local ducking while STT confirms whether this is real speech.
-        switch vad.update(rms: rms, assistantPlaying: playing) {
-        case .start where playing && Date().timeIntervalSince(playingSince ?? .distantPast) >= Self.duckGuardSeconds:
-            unduckWork?.cancel()
-            player.duck()
-        case .end:
-            unduckWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in self?.player.unduck() }
-            unduckWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.unduckDelay, execute: work)
-        default:
-            break
-        }
+        _ = vad.update(rms: rms, assistantPlaying: playing && openAir)
     }
 
     private func showNotice(_ message: String) {

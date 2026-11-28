@@ -126,10 +126,11 @@ final class ResponseRun {
         return parts.joined(separator: " ")
     }
 
+    /// The previous completed segment and the segment currently playing (excludes future unplayed text).
     func recentlySpokenText() -> String {
         let i = firstUnplayedIndex()
         let start = max(0, i - 1)
-        let end = min(segments.count, i + 2)
+        let end = min(segments.count, i + 1)
         guard start < end else { return "" }
         return segments[start..<end].map(\.text).joined(separator: " ")
     }

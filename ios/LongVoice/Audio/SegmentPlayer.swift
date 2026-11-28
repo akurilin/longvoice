@@ -12,13 +12,15 @@ import AVFoundation
 final class SegmentPlayer {
     var report: (PlaybackReport) -> Void = { _ in }
     var onPlayingChange: (Bool) -> Void = { _ in }
+    /// Fired when audio starts playing out of silence or restarts after an engine rebuild
+    /// (`"fresh"`, `"resume"`, or `"rebuild"`). Not fired on contiguous sentence-to-sentence joins.
+    var onAudioOnset: (String) -> Void = { _ in }
 
     private(set) var epoch = 0
     /// Segments received in the current epoch (sent on reconnect so the server resends only the missing ones).
     private(set) var receivedIds: [String] = []
 
     private static let progressInterval: TimeInterval = 0.5
-    private static let duckedVolume: Float = 0.2
     private static let msPerSecond = 1_000.0
 
     private final class Item {
@@ -70,7 +72,7 @@ final class SegmentPlayer {
             return
         }
         queue.append(Item(header: header, buffer: buffer))
-        if current == nil && !held { playNext() }
+        if current == nil && !held { playNext(onset: "fresh") }
     }
 
     func pause() {
@@ -84,14 +86,13 @@ final class SegmentPlayer {
 
     func resume(fromSegmentStart: Bool = false) {
         held = false
-        unduck()
         guard let item = current else {
-            playNext()
+            playNext(onset: "resume")
             return
         }
         audio.ensureRunning()
         if fromSegmentStart || needsReschedule {
-            schedule(item, from: fromSegmentStart ? 0 : item.lastFrame)
+            schedule(item, from: fromSegmentStart ? 0 : item.lastFrame, onset: "resume")
         } else if !playing {
             guard audio.playerNode.engine != nil, audio.engine.isRunning else {
                 needsReschedule = true
@@ -99,6 +100,7 @@ final class SegmentPlayer {
             }
             audio.playerNode.play()
             setPlaying(true)
+            onAudioOnset("resume")
         }
     }
 
@@ -106,12 +108,9 @@ final class SegmentPlayer {
         audio.timePitch.rate = Float(rate)
     }
 
-    func duck() { audio.playerNode.volume = Self.duckedVolume }
-    func unduck() { audio.playerNode.volume = 1 }
-
     // MARK: - Private
 
-    private func playNext() {
+    private func playNext(onset: String? = nil) {
         guard current == nil, !held else { return }
         guard !queue.isEmpty else {
             setPlaying(false)
@@ -120,11 +119,11 @@ final class SegmentPlayer {
         let item = queue.removeFirst()
         current = item
         let start = AVAudioFramePosition(item.header.startOffsetMs / Self.msPerSecond * Self.sampleRate)
-        schedule(item, from: min(max(0, start), AVAudioFramePosition(item.buffer.frameLength)))
+        schedule(item, from: min(max(0, start), AVAudioFramePosition(item.buffer.frameLength)), onset: onset)
     }
 
     /// Play `item` from `frame` on a freshly stopped player node.
-    private func schedule(_ item: Item, from frame: AVAudioFramePosition) {
+    private func schedule(_ item: Item, from frame: AVAudioFramePosition, onset: String? = nil) {
         token += 1
         let myToken = token
         audio.ensureRunning()
@@ -144,6 +143,7 @@ final class SegmentPlayer {
         }
         node.play()
         setPlaying(true)
+        if let onset { onAudioOnset(onset) }
         if !item.started {
             item.started = true
             report(.started(epoch: epoch, segmentId: item.header.segmentId, offsetMs: Self.ms(frame), durationMs: Self.ms(item.buffer)))
@@ -154,7 +154,7 @@ final class SegmentPlayer {
         guard finished == token, let item = current else { return }
         report(.ended(epoch: epoch, segmentId: item.header.segmentId, durationMs: Self.ms(item.buffer)))
         current = nil
-        playNext()
+        playNext(onset: nil)
     }
 
     private func stopCurrent() {
@@ -212,7 +212,7 @@ final class SegmentPlayer {
         if held {
             needsReschedule = true
         } else {
-            schedule(item, from: item.lastFrame)
+            schedule(item, from: item.lastFrame, onset: "rebuild")
         }
     }
 

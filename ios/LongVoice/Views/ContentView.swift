@@ -8,8 +8,7 @@ import SwiftUI
 ///   │   Speak any time to interrupt │
 ///   │ [banners]                     │
 ///   │ transcript (tap a sentence)   │
-///   │       New conversation        │
-///   │           ◎ Go live   ❚❚     │  controls in thumb reach
+///   │   ↺       ◎ Go live     ❚❚   │  controls in thumb reach
 ///   └───────────────────────────────┘
 struct ContentView: View {
     @Environment(AppModel.self) private var model
@@ -31,8 +30,6 @@ struct ContentView: View {
             }
             if composerOpen {
                 Composer { composerOpen = false }
-            } else {
-                NewConversationButton()
             }
             ControlsBar()
         }

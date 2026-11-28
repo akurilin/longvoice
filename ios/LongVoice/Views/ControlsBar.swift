@@ -1,15 +1,21 @@
 import SwiftUI
 
-/// Bottom controls in thumb reach: Go live · Pause/Resume. There's no Stop: asking the next
-/// question already cancels the current answer, and Pause keeps it resumable.
+/// Bottom controls in thumb reach: Restart (new conversation) · Go live · Pause/Resume. There's no
+/// Stop: asking the next question already cancels the current answer, and Pause keeps it resumable.
 struct ControlsBar: View {
     @Environment(AppModel.self) private var model
     @State private var liveTaps = 0
 
     var body: some View {
         HStack(alignment: .top) {
-            // Same width as the Pause button, so Go live stays centered.
-            Color.clear.frame(width: SideButton.width, height: 1)
+            SideButton(
+                label: "Restart",
+                systemImage: "arrow.counterclockwise",
+                enabled: !model.messages.isEmpty,
+                accessibilityLabel: "New conversation"
+            ) {
+                model.resetSession()
+            }
             Spacer()
             liveButton
             Spacer()
@@ -73,6 +79,7 @@ private struct SideButton: View {
     let systemImage: String
     var enabled = true
     var highlight = false
+    var accessibilityLabel: String? = nil
     let action: () -> Void
     @State private var taps = 0
 
@@ -94,6 +101,7 @@ private struct SideButton: View {
             .frame(width: Self.width)
         }
         .buttonStyle(PressScale())
+        .accessibilityLabel(accessibilityLabel ?? label)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.3)
         .sensoryFeedback(.selection, trigger: taps)

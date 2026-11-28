@@ -52,6 +52,13 @@ final class AudioEngine {
     }()
     private var lastConfigRebuild = Date.distantPast
     private var observers: [NSObjectProtocol] = []
+    /// Debug stand-in for the mic in the simulator (see FakeMic); nil normally.
+    private lazy var fakeMic: FakeMic? = FakeMic.config.map { cfg in
+        FakeMic(config: cfg) { [weak self] pcm, rms in self?.onMicChunk(pcm, rms) }
+    }
+    /// Taps installed on the current engine, so they're removed from the right nodes.
+    private var micTapInstalled = false
+    private var outputTapInstalled = false
 
     init() {
         // Keep initial nodes attached so playerNode.engine is never nil, even before start() runs.
@@ -158,7 +165,11 @@ final class AudioEngine {
         willRebuild()
         if keepAliveNode.engine != nil { keepAliveNode.stop() }
         engine.stop()
-        if live { engine.inputNode.removeTap(onBus: 0) }
+        if micTapInstalled { engine.inputNode.removeTap(onBus: 0) }
+        if outputTapInstalled { engine.mainMixerNode.removeTap(onBus: 0) }
+        // The fake mic stands in for the real one; it never touches the input node.
+        let realMic = wantLive && fakeMic == nil
+        let tapOutput = wantLive && fakeMic?.mixesEcho == true
 
         let session = AVAudioSession.sharedInstance()
         if wantLive {
@@ -180,7 +191,7 @@ final class AudioEngine {
         player.volume = playerNode.volume
         keepAlive.volume = 0
 
-        if wantLive {
+        if realMic {
             // Must be enabled before the output side of the graph is set up.
             do { try e.inputNode.setVoiceProcessingEnabled(true) } catch { audioLog.error("voice processing unavailable: \(error, privacy: .public)") }
         }
@@ -192,7 +203,7 @@ final class AudioEngine {
         e.connect(pitch, to: e.mainMixerNode, format: Self.playbackFormat)
         e.connect(keepAlive, to: e.mainMixerNode, format: Self.playbackFormat)
 
-        if wantLive {
+        if realMic {
             try installMicTap(on: e.inputNode)
         }
 
@@ -200,10 +211,15 @@ final class AudioEngine {
         do {
             try e.start()
         } catch {
-            if wantLive { e.inputNode.removeTap(onBus: 0) }
+            if realMic { e.inputNode.removeTap(onBus: 0) }
             e.stop()
             throw error
         }
+        // After start, when the mixer's output format is settled.
+        if tapOutput { installOutputTap(on: e.mainMixerNode) }
+        micTapInstalled = realMic
+        outputTapInstalled = tapOutput
+        if wantLive { fakeMic?.start() } else { fakeMic?.stop() }
 
         engine = e
         playerNode = player
@@ -224,6 +240,21 @@ final class AudioEngine {
             // Audio thread: convert here, hop to main only with finished 50 ms chunks.
             chunker.append(buffer) { pcm, rms in
                 DispatchQueue.main.async { self?.onMicChunk(pcm, rms) }
+            }
+        }
+    }
+
+    /// Feed what the speaker plays to the fake mic, which mixes it back in to fake an echo leak.
+    private func installOutputTap(on mixer: AVAudioMixerNode) {
+        let format = mixer.outputFormat(forBus: 0)
+        audioLog.info("fake mic output tap format: \(format, privacy: .public)")
+        guard let chunker = PcmChunker(inputFormat: format) else {
+            audioLog.error("fake mic output tap: can't convert \(format, privacy: .public)")
+            return
+        }
+        mixer.installTap(onBus: 0, bufferSize: Self.micTapFrames, format: format) { [weak self] buffer, _ in
+            chunker.append(buffer) { pcm, rms in
+                DispatchQueue.main.async { self?.fakeMic?.addOutput(pcm, rms: rms) }
             }
         }
     }

@@ -150,7 +150,9 @@ final class AppModel {
             checkMissingKeys()
             return
         }
-        guard await requestMicPermission() else {
+        // The simulator's fake mic needs no permission (see FakeMic).
+        let micAllowed = FakeMic.config != nil ? true : await requestMicPermission()
+        guard micAllowed else {
             error = AppError(code: "mic_denied", message: "Microphone access is off.", retryable: true,
                              help: "Turn on Microphone for Long Voice in Settings, then tap Retry.",
                              offersSystemSettings: true)
@@ -392,7 +394,7 @@ final class AppModel {
     /// Restore Live Voice when resuming playback after a pause or stop.
     private func restoreLiveIfNeeded() {
         guard resumeLiveOnResume, !micOn, missingKeys.isEmpty else { return }
-        if AVAudioApplication.shared.recordPermission == .granted {
+        if AVAudioApplication.shared.recordPermission == .granted || FakeMic.config != nil {
             do {
                 try audio.setLive(true)
                 resumeLiveOnResume = false

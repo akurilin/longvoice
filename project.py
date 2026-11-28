@@ -7,6 +7,8 @@
     ./project.py test           # mocked unit + integration tests
     ./project.py test-live      # paid end-to-end smoke test against real providers
     ./project.py ios-sim        # build the iPhone app and run it in a simulator
+    ./project.py ios-sim --fake-mic           # ...with a scriptable fake microphone
+    ./project.py ios-sim-say "Hello there"    # speak a line into the fake microphone
     ./project.py ios-device     # build, sign, install and launch it on a connected iPhone
 
 `web` runs the backend and the Vite dev server together. The backend takes the
@@ -20,10 +22,12 @@ import argparse
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -36,6 +40,8 @@ UI_URL = "http://localhost:5173"
 IOS_DIR = ROOT / "ios"
 IOS_BUNDLE_ID = "dev.longvoice.LongVoice"
 IOS_DEFAULT_SIMULATOR = "iPhone 17"
+FAKE_MIC_INBOX = "fake-mic"  # Documents/<this> in the app container (FakeMic.inboxFolder)
+FAKE_MIC_SAMPLE_RATE = 16_000
 XCODEBUILD = [
     "xcodebuild",
     "-project", str(IOS_DIR / "LongVoice.xcodeproj"),
@@ -376,8 +382,40 @@ def cmd_ios_sim(args: argparse.Namespace) -> None:
     run(["xcrun", "simctl", "bootstatus", sim, "-b"])
     subprocess.run(["open", "-a", "Simulator"], check=False)
     run(["xcrun", "simctl", "install", sim, str(IOS_DIR / "build/Build/Products/Debug-iphonesimulator/LongVoice.app")])
-    run(["xcrun", "simctl", "launch", sim, IOS_BUNDLE_ID])
-    print(f"Running standalone Long Voice in {sim} (no server required).")
+    # simctl passes SIMCTL_CHILD_* variables to the app with the prefix stripped (see FakeMic.swift).
+    env = dict(os.environ)
+    if args.fake_mic:
+        env["SIMCTL_CHILD_LONGVOICE_FAKE_MIC"] = "1"
+        env["SIMCTL_CHILD_LONGVOICE_FAKE_MIC_ECHO"] = str(args.echo)
+        env["SIMCTL_CHILD_LONGVOICE_FAKE_MIC_ECHO_MS"] = str(args.echo_ms)
+    print("+ xcrun simctl launch --terminate-running-process", sim, IOS_BUNDLE_ID)
+    subprocess.run(["xcrun", "simctl", "launch", "--terminate-running-process", sim, IOS_BUNDLE_ID], check=True, env=env)
+    mic = " with the fake mic (speak with ios-sim-say)" if args.fake_mic else ""
+    print(f"Running standalone Long Voice in {sim}{mic} (no server required).")
+
+
+def cmd_ios_sim_say(args: argparse.Namespace) -> None:
+    """Render text with macOS `say` and drop it in the app's fake-mic inbox, which "speaks" it."""
+    sim = args.simulator
+    container = subprocess.run(["xcrun", "simctl", "get_app_container", sim, IOS_BUNDLE_ID, "data"],
+                               check=True, capture_output=True, text=True).stdout.strip()
+    inbox = Path(container) / "Documents" / FAKE_MIC_INBOX
+    if not inbox.is_dir():
+        sys.exit(f"No fake-mic inbox at {inbox}.\nLaunch with `./project.py ios-sim --fake-mic` and tap Go live first.")
+    with tempfile.TemporaryDirectory() as tmp:
+        aiff = Path(tmp) / "line.aiff"
+        wav = Path(tmp) / "line.wav"
+        say = ["say", "-o", str(aiff)]
+        if args.voice:
+            say += ["-v", args.voice]
+        subprocess.run([*say, args.text], check=True)
+        subprocess.run(["afconvert", "-f", "WAVE", "-d", f"LEI16@{FAKE_MIC_SAMPLE_RATE}", "-c", "1", str(aiff), str(wav)], check=True)
+        # Timestamped so lines play in order; written under a temp name, then renamed, so the
+        # app never reads a half-copied file.
+        name = f"{time.time_ns()}.wav"
+        shutil.copy(wav, inbox / f".{name}.part")
+        os.replace(inbox / f".{name}.part", inbox / name)
+    print(f"Queued for the fake mic: {args.text!r}")
 
 
 def cmd_ios_device(args: argparse.Namespace) -> None:
@@ -416,7 +454,16 @@ def main() -> None:
 
     sim = sub.add_parser("ios-sim", help="build the iPhone app and run it in a simulator")
     sim.add_argument("--simulator", default=IOS_DEFAULT_SIMULATOR, help=f"simulator name (default: {IOS_DEFAULT_SIMULATOR})")
+    sim.add_argument("--fake-mic", action="store_true", help="replace the mic with one fed by ios-sim-say")
+    sim.add_argument("--echo", type=float, default=0, help="with --fake-mic: mix playback into the mic at this gain, e.g. 0.3")
+    sim.add_argument("--echo-ms", type=int, default=0, help="with --echo: leak only this long after playback starts (default: always)")
     sim.set_defaults(func=cmd_ios_sim)
+
+    say = sub.add_parser("ios-sim-say", help="speak a line into the simulator's fake mic")
+    say.add_argument("text", help="what to say")
+    say.add_argument("--voice", help="macOS voice name (see `say -v ?`)")
+    say.add_argument("--simulator", default=IOS_DEFAULT_SIMULATOR, help=f"simulator name (default: {IOS_DEFAULT_SIMULATOR})")
+    say.set_defaults(func=cmd_ios_sim_say)
 
     dev = sub.add_parser("ios-device", help="build, sign, install and launch the app on a connected iPhone")
     dev.add_argument("device_id", nargs="?", help="default: LONGVOICE_DEVICE_ID from .env")

@@ -4,6 +4,21 @@
 
 Voice assistants keep it to two sentences. Chatbots give great long answers, but you have to sit and read them. Long Voice gives you the deep answer, out loud, made for listening on a walk, a drive, or while doing the dishes.
 
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/01-start.png" width="200" alt="Start screen with the Go live button"></td>
+    <td align="center"><img src="docs/images/02-answer.png" width="200" alt="An answer being read aloud, with the spoken part highlighted"></td>
+    <td align="center"><img src="docs/images/03-followup.png" width="200" alt="A spoken follow-up question answered mid-conversation"></td>
+    <td align="center"><img src="docs/images/04-settings.png" width="200" alt="Settings for answer depth, speed, voice and model"></td>
+  </tr>
+  <tr>
+    <td align="center">Go live and just ask</td>
+    <td align="center">The answer is read aloud as you follow along</td>
+    <td align="center">Interrupt with a follow-up any time</td>
+    <td align="center">Choose depth, speed, voice and model</td>
+  </tr>
+</table>
+
 ## What it does
 
 - 🎧 **Long answers, spoken.** 2–5 minutes by default, or as long as the topic deserves.

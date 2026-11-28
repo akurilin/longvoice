@@ -56,9 +56,13 @@ final class LocalSession {
     private var speakingSince: Date?
     /// The current STT turn's first words have been checked against the echo guard.
     private var sttTurnJudged = false
-    /// The current STT turn started as echo of the assistant, so all of it is ignored, including
-    /// later words the recognizer mishears ("Al" → "Algebra is why?").
+    /// The current STT turn started as echo of the assistant, so it's ignored for a while, including
+    /// words the recognizer mishears ("Al" → "Algebra is why?"). See `echoTurnSeconds`.
     private var sttTurnIsEcho = false
+    /// When ignoring the echo turn stops.
+    private var sttEchoUntil: Date?
+    /// Leading words of the current STT turn that were echo; only words after them count.
+    private var sttEchoWords = 0
     private var interruptTimer: Timer?
     private var utteranceSeq = 0
     private var utteranceInFlight = false
@@ -442,20 +446,21 @@ final class LocalSession {
     private func onSttPartial(_ text: String) {
         let full = (finals + [text]).joined(separator: " ")
         maybeInterrupt(full)
-        if !sttTurnIsEcho { onPartial(full) }
+        if !sttTurnIsEcho { onPartial(withoutEcho(full)) }
     }
 
     private func onSttFinal(_ text: String) {
         finals.append(text)
         let full = finals.joined(separator: " ")
         maybeInterrupt(full)
-        if !sttTurnIsEcho { onPartial(full) }
+        if !sttTurnIsEcho { onPartial(withoutEcho(full)) }
     }
 
     private func onSttEndOfTurn() {
-        let text = finals.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let full = finals.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         let wasEcho = sttTurnIsEcho
-        sessionLog.info("stt_turn state=\(self.ctx.state.rawValue, privacy: .public) echo=\(wasEcho) text=\(text, privacy: .public)")
+        let text = wasEcho ? "" : withoutEcho(full)
+        sessionLog.info("stt_turn state=\(self.ctx.state.rawValue, privacy: .public) echo=\(wasEcho) text=\(full, privacy: .public)")
         clearSttTurn()
         onPartial("")
         if wasEcho { return }
@@ -470,6 +475,15 @@ final class LocalSession {
         finals.removeAll()
         sttTurnJudged = false
         sttTurnIsEcho = false
+        sttEchoUntil = nil
+        sttEchoWords = 0
+    }
+
+    /// The turn's text minus its leading echo words: "Algebra is the part wait what's a variable"
+    /// with 4 echo words → "wait what's a variable".
+    private func withoutEcho(_ text: String) -> String {
+        guard sttEchoWords > 0 else { return text }
+        return text.split(whereSeparator: \.isWhitespace).dropFirst(sttEchoWords).joined(separator: " ")
     }
 
     // MARK: - Interruptions
@@ -478,11 +492,25 @@ final class LocalSession {
     /// On speaker, echo cancellation takes a moment to adapt, and the recognizer transcribes the
     /// first words it hears (logged: "Al" four words into "Algebra is…", read as an interruption).
     private static let echoGuardSeconds: TimeInterval = 3
+    /// How long an STT turn that started as echo is ignored. The recognizer can keep one turn open
+    /// for as long as faint echo continues, so ignoring it until the turn ended left the listener
+    /// unable to interrupt for the rest of the answer (most often after a pause and resume, since
+    /// each resume restarts the guard). After this, only words past the echo are judged.
+    private static let echoTurnSeconds: TimeInterval = 4
     /// Longest utterance passed on to the model (matches the server's maxTextInputChars).
     private static let maxUtteranceChars = 4_000
 
-    private func maybeInterrupt(_ text: String) {
-        if sttTurnIsEcho { return }
+    private func maybeInterrupt(_ fullText: String) {
+        if sttTurnIsEcho {
+            if let until = sttEchoUntil, Date() < until {
+                sttEchoWords = fullText.split(whereSeparator: \.isWhitespace).count
+                return
+            }
+            sttTurnIsEcho = false
+            sessionLog.info("echo_turn_expired echo_words=\(self.sttEchoWords)")
+        }
+        let text = withoutEcho(fullText)
+        guard !text.isEmpty else { return }
         let s = ctx.state
         if s == .interrupted {
             armInterruptTimer()
@@ -499,6 +527,8 @@ final class LocalSession {
                 let inGuard = speakingSince.map { Date().timeIntervalSince($0) < Self.echoGuardSeconds } ?? false
                 if inGuard, isLikelyEcho(text, recentAssistantText: recent, allowSingleWord: true) {
                     sttTurnIsEcho = true
+                    sttEchoUntil = Date().addingTimeInterval(Self.echoTurnSeconds)
+                    sttEchoWords = text.split(whereSeparator: \.isWhitespace).count
                     sessionLog.info("echo_turn_ignored text=\(text, privacy: .public)")
                     return
                 }

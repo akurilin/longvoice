@@ -29,7 +29,11 @@ struct TranscriptView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
+            // Not lazy: following needs the spoken line's exact position in whichever answer is
+            // playing. A lazy stack only lays out answers near the screen and estimates the rest,
+            // so after an interruption it scrolled to a guess inside the old answer and the new one
+            // never got laid out to report where it was. Conversations are short enough for this.
+            VStack(alignment: .leading, spacing: 22) {
                 if model.messages.isEmpty && model.partial.isEmpty {
                     EmptyTranscript()
                 }
@@ -61,9 +65,7 @@ struct TranscriptView: View {
             // A new (or resumed) answer started: follow it unless it's the one the user left.
             if id != unfollowedId { unfollowedId = nil }
             spokenY = nil
-            // Bring it on screen first. After an interruption the new answer sits below the rest of
-            // the old one, and the lazy stack doesn't lay it out until it's near the viewport, so
-            // it could never report its spoken line and following would stall on the old answer.
+            // Show its start right away, before its audio begins and the spoken line takes over.
             if let id, following {
                 withAnimation { position.scrollTo(id: id, anchor: .top) }
             }

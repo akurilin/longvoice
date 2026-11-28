@@ -184,6 +184,12 @@ final class AppModel {
         updateNowPlaying()
     }
 
+    /// Send a typed question or follow-up.
+    func submitText(_ text: String) {
+        audio.ensureRunning()
+        session.submitText(text)
+    }
+
     func pause() {
         player.pause()
         session.userPause()

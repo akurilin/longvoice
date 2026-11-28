@@ -162,6 +162,15 @@ final class LocalSession {
         dispatch(.micOff)
     }
 
+    /// A typed question or follow-up. Handled like speech, except it skips the echo and backchannel
+    /// filters (it can't be the assistant's own voice) and is never ignored.
+    func submitText(_ raw: String) {
+        guard !destroyed else { return }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        Task { await onUtterance(text, source: .text) }
+    }
+
     func handleAudio(_ pcm: Data) {
         guard !destroyed else { return }
         stt?.sendAudio(pcm)
@@ -469,6 +478,8 @@ final class LocalSession {
     /// On speaker, echo cancellation takes a moment to adapt, and the recognizer transcribes the
     /// first words it hears (logged: "Al" four words into "Algebra is…", read as an interruption).
     private static let echoGuardSeconds: TimeInterval = 3
+    /// Longest utterance passed on to the model (matches the server's maxTextInputChars).
+    private static let maxUtteranceChars = 4_000
 
     private func maybeInterrupt(_ text: String) {
         if sttTurnIsEcho { return }
@@ -537,14 +548,16 @@ final class LocalSession {
         dispatch(.resume(target: workTarget(active)))
     }
 
-    private func onUtterance(_ rawText: String) async {
-        let text = String(rawText.prefix(4_000))
+    private enum UtteranceSource { case voice, text }
+
+    private func onUtterance(_ rawText: String, source: UtteranceSource = .voice) async {
+        let text = String(rawText.prefix(Self.maxUtteranceChars))
         utteranceSeq += 1
         let token = utteranceSeq
         clearInterruptTimer()
         let run = active
 
-        if !isSubstantive(text) || (run != nil && isLikelyEcho(text, recentAssistantText: run!.recentlySpokenText())) {
+        if source == .voice && (!isSubstantive(text) || (run != nil && isLikelyEcho(text, recentAssistantText: run!.recentlySpokenText()))) {
             if ctx.state == .interrupted { resolveIgnoredInterruption() }
             return
         }
@@ -577,6 +590,8 @@ final class LocalSession {
 
         switch intent {
         case .ignore:
+            // Typing something is deliberate, so treat it as a follow-up rather than dropping it.
+            if source == .text { startClarification(text); return }
             if ctx.state == .interrupted { resolveIgnoredInterruption() }
         case .pause:
             applyCommand(.pause, text: text)

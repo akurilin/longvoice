@@ -61,10 +61,17 @@ struct TranscriptView: View {
             // A new (or resumed) answer started: follow it unless it's the one the user left.
             if id != unfollowedId { unfollowedId = nil }
             spokenY = nil
+            // Bring it on screen first. After an interruption the new answer sits below the rest of
+            // the old one, and the lazy stack doesn't lay it out until it's near the viewport, so
+            // it could never report its spoken line and following would stall on the old answer.
+            if let id, following {
+                withAnimation { position.scrollTo(id: id, anchor: .top) }
+            }
         }
         .onChange(of: model.messages.count) { old, new in
-            // Keep a just-asked question in view.
-            if new > old, model.messages.last?.role == .user {
+            // Keep a just-asked question in view. The question and its answer are usually added
+            // together, so look at everything new, not just the last message.
+            if new > old, model.messages.suffix(new - old).contains(where: { $0.role == .user }), activeAnswer == nil {
                 withAnimation { position.scrollTo(id: Self.bottomId, anchor: .bottom) }
             }
         }

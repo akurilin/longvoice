@@ -116,6 +116,7 @@ function AssistantText({ m, cursorRef }: { m: ConversationMessage; cursorRef?: R
 export function Transcript() {
   const messages = useApp((s) => s.messages);
   const partial = useApp((s) => s.partial);
+  const state = useApp((s) => s.state);
   const containerRef = useRef<HTMLDivElement>(null);
   const readCursorRef = useRef<HTMLSpanElement>(null);
 
@@ -205,14 +206,14 @@ export function Transcript() {
     lastMsgCount.current = messages.length;
     if (!el) return;
     const last = messages[messages.length - 1];
-    if ((grew && last?.role === "user") || (partial && !activeId)) {
+    if ((grew && last?.role === "user") || (partial && (!activeId || state === "interrupted"))) {
       scrollToY(el.scrollHeight);
     }
-  }, [messages.length, partial, activeId]);
+  }, [messages.length, partial, activeId, state]);
 
   // Follow the actively spoken position (not newly generated text ahead of playback).
   useEffect(() => {
-    if (!activeId) return;
+    if (!activeId || state === "interrupted") return;
     if (lastActiveId.current !== activeId) {
       // A new (or newly resumed) response started: resume following for this response.
       lastActiveId.current = activeId;
@@ -229,7 +230,7 @@ export function Transcript() {
     const cursorY = cursorRect.top - containerRect.top + el.scrollTop;
     // Keep the currently spoken line in the comfortable upper-middle focus zone.
     scrollToY(cursorY - el.clientHeight * 0.42);
-  }, [activeId, activeHeard]);
+  }, [activeId, activeHeard, state]);
 
   return (
     <div

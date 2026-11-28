@@ -363,6 +363,7 @@ export class Session {
 
   private beginInterruption(): void {
     if (!this.dispatch({ type: "SPEECH_DETECTED" })) return;
+    if (this.active) this.cancelMessageTimer(this.active);
     this.holdClient();
     this.armInterruptTimer();
   }
@@ -390,10 +391,13 @@ export class Session {
     if (this.ctx.state !== "interrupted") return;
     if (this.ctx.beforeInterrupt === "paused" || !this.active) {
       this.dispatch({ type: "INTERRUPTION_IGNORED" });
+      if (this.active) this.updateMessage(this.active, {});
       return;
     }
     this.releaseClient(false);
     this.dispatch({ type: "RESUME", target: this.workTarget(this.active) });
+    this.updateMessage(this.active, {});
+    this.pump();
   }
 
   /** Handle a complete user utterance (spoken turn or typed text). */
@@ -514,6 +518,7 @@ export class Session {
     this.clearInterruptTimer();
     this.holdClient();
     this.dispatch({ type: "PAUSE" });
+    if (this.active) this.updateMessage(this.active, {});
   }
 
   private resumeActive(fromSegmentStart: boolean): void {
@@ -590,7 +595,8 @@ export class Session {
 
   private suspendRun(run: ResponseRun): void {
     run.ttsAbort?.abort();
-    this.updateMessage(run, { status: "suspended", heardText: run.heardText() });
+    this.cancelMessageTimer(run);
+    this.updateMessage(run, { status: "suspended", heardText: run.heardText() }, { syncText: false });
     run.prepareResume(true);
     run.suspended = true;
     if (this.active === run) {
@@ -598,7 +604,8 @@ export class Session {
       this.activity = null;
     }
     this.suspended = run;
-    // LLM generation continues in the background so the full answer is preserved.
+    // LLM generation continues in the background so the full answer is preserved for resume,
+    // without pushing new text into the visible transcript while the follow-up is active.
   }
 
   private resumeSuspended(): void {
@@ -703,7 +710,7 @@ export class Session {
       this.messages = this.messages.filter((m) => m.id !== run.assistantMessageId);
       this.send({ type: "message_removed", id: run.assistantMessageId });
     } else {
-      this.updateMessage(run, { status: "interrupted", heardText: run.heardText() });
+      this.updateMessage(run, { status: "interrupted", heardText: run.heardText() }, { syncText: false });
     }
     if (this.active === run) {
       this.active = undefined;
@@ -778,7 +785,7 @@ export class Session {
       run.addSegments(run.segmenter.flush());
       run.generationComplete = true;
       run.generating = false;
-      this.updateMessage(run, {});
+      if (!this.isTextFrozen(run)) this.updateMessage(run, {});
       if (run === this.active && this.ctx.state === "processing" && run.segments.length > 0) {
         this.dispatch({ type: "TEXT_STARTED" });
       }
@@ -828,7 +835,7 @@ export class Session {
 
   private pump(): void {
     const run = this.active;
-    if (!run || run.cancelled || this.ctx.state === "error" || !this.transport) return;
+    if (!run || run.cancelled || this.ctx.state === "error" || this.ctx.state === "interrupted" || !this.transport) return;
 
     // 1. Send synthesized-but-unsent audio, in order.
     for (const seg of run.segments) {
@@ -947,7 +954,7 @@ export class Session {
         if (r.event === "ended" && r.durationMs) seg.durationMs = r.durationMs;
         seg.playedOffsetMs = seg.durationMs ?? seg.playedOffsetMs;
         seg.audio = undefined; // free memory; played audio is never resent
-        this.updateMessage(run, {});
+        this.updateMessage(run, {}, { syncText: !this.isTextFrozen(run) });
         this.checkFinished(run);
         break;
     }
@@ -1109,12 +1116,21 @@ export class Session {
     return msg;
   }
 
-  private updateMessage(run: ResponseRun, patch: Partial<ConversationMessage>): void {
+  /** Freeze visible text while the listener is interrupting or an answer is on hold. */
+  private isTextFrozen(run: ResponseRun): boolean {
+    return run.suspended || (run === this.active && this.ctx.state === "interrupted");
+  }
+
+  private cancelMessageTimer(run: ResponseRun): void {
+    clearTimeout(this.messageTimers.get(run.assistantMessageId));
+    this.messageTimers.delete(run.assistantMessageId);
+  }
+
+  private updateMessage(run: ResponseRun, patch: Partial<ConversationMessage>, opts: { syncText?: boolean } = {}): void {
     const msg = this.messages.find((m) => m.id === run.assistantMessageId);
     if (!msg) return;
-    clearTimeout(this.messageTimers.get(msg.id));
-    this.messageTimers.delete(msg.id);
-    msg.text = run.text;
+    this.cancelMessageTimer(run);
+    if (opts.syncText !== false || !msg.text) msg.text = run.text;
     if (run.sources.length) msg.sources = run.sources.map((s) => ({ ...s }));
     if (msg.status === "streaming" || msg.status === "failed") msg.heardText = run.heardText();
     Object.assign(msg, patch);
@@ -1122,10 +1138,11 @@ export class Session {
   }
 
   private scheduleMessageUpdate(run: ResponseRun): void {
+    if (this.isTextFrozen(run)) return;
     if (this.messageTimers.has(run.assistantMessageId)) return;
     const t = setTimeout(() => {
       this.messageTimers.delete(run.assistantMessageId);
-      if (!run.cancelled) this.updateMessage(run, {});
+      if (!run.cancelled && !this.isTextFrozen(run)) this.updateMessage(run, {});
     }, 120);
     this.messageTimers.set(run.assistantMessageId, t);
   }

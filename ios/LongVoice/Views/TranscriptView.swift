@@ -25,7 +25,7 @@ struct TranscriptView: View {
         model.messages.last { $0.role == .assistant && $0.status == .streaming }
     }
 
-    private var following: Bool { activeAnswer != nil && activeAnswer?.id != unfollowedId }
+    private var following: Bool { activeAnswer != nil && activeAnswer?.id != unfollowedId && model.state != .interrupted }
 
     var body: some View {
         ScrollView {
@@ -78,10 +78,15 @@ struct TranscriptView: View {
             }
         }
         .onChange(of: model.partial) { _, partial in
-            if !partial.isEmpty && activeAnswer == nil { position.scrollTo(id: Self.bottomId, anchor: .bottom) }
+            if !partial.isEmpty && (activeAnswer == nil || model.state == .interrupted) {
+                position.scrollTo(id: Self.bottomId, anchor: .bottom)
+            }
+        }
+        .onChange(of: model.state) { old, new in
+            if old == .interrupted && new == .speaking && following { scrollToSpoken() }
         }
         .overlay(alignment: .bottom) {
-            if activeAnswer != nil && !following {
+            if activeAnswer != nil && !following && model.state != .interrupted {
                 Button {
                     unfollowedId = nil
                     scrollToSpoken()

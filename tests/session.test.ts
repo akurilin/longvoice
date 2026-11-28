@@ -158,11 +158,13 @@ describe("session pipeline (mocked providers)", () => {
     expect(h.session.state).toBe("listening");
     expect(h.client.json.filter((m) => m.type === "state").at(-1)).toMatchObject({ hasSuspended: true });
 
-    // Background generation of the original completed meanwhile.
-    expect(original.text).toBe(ANSWER.join(""));
+    // Background generation of the original completed meanwhile (kept off-screen until resumed so it
+    // doesn't push the clarification down the transcript).
+    expect(h.session.suspended?.text).toBe(ANSWER.join(""));
 
     h.stt.say("Continue.");
     await waitFor(() => h.client.playable().length > 0 && h.client.playable()[0].responseId === original.responseId, 1000, "original resumes");
+    expect(original.text).toBe(ANSWER.join(""));
     // Resumes at the sentence that was interrupted, from its start.
     expect(h.client.playable()[0]).toMatchObject({ segmentId: interruptedSeg.segmentId, startOffsetMs: 0 });
     expect(h.session.suspended).toBeUndefined();
@@ -270,6 +272,51 @@ describe("session pipeline (mocked providers)", () => {
     h.stt.events!.onEndOfTurn(); // no final transcript
     expect(h.session.state).toBe("speaking");
     expect(h.client.held).toBe(false);
+  });
+
+  it("freezes visible assistant text during an interruption and flushes it if ignored", async () => {
+    const h = await createHarness();
+    h.llm.queue({ deltas: ANSWER, delayMs: 40 });
+    await startMic(h);
+    await askAndWaitForAudio(h);
+    await h.play(h.client.playable()[0]);
+
+    // Begin interrupting while the LLM is still streaming later sentences.
+    h.stt.events!.onPartial("Wait, what does that mean");
+    expect(h.session.state).toBe("interrupted");
+    const frozenText = messages(h)[1].text;
+
+    // Wait long enough for the remaining LLM deltas to finish in the background.
+    await waitFor(() => h.session.active?.generationComplete === true, 2000, "background generation");
+    await tick(160);
+    // Visible transcript stays frozen while the user is dictating.
+    expect(messages(h)[1].text).toBe(frozenText);
+
+    // If the interruption turns out to be nothing, the buffered text flushes cleanly.
+    h.stt.events!.onEndOfTurn();
+    expect(h.session.state).toBe("speaking");
+    expect(messages(h)[1].text).toBe(ANSWER.join(""));
+  });
+
+  it("keeps stopped answer text frozen when an interruption redirects to a new topic", async () => {
+    const h = await createHarness();
+    h.llm.queue({ deltas: ANSWER, delayMs: 40 });
+    await startMic(h);
+    await askAndWaitForAudio(h);
+    await h.play(h.client.playable()[0]);
+
+    h.stt.events!.onPartial("Actually let's change the topic");
+    expect(h.session.state).toBe("interrupted");
+    const frozenText = messages(h)[1].text;
+
+    await waitFor(() => h.session.active?.generationComplete === true, 2000, "background generation");
+    h.llm.queue({ deltas: ["Volcanoes form where magma reaches the surface. "] });
+    h.stt.events!.onFinal("Actually let's change the topic to volcanoes.");
+    h.stt.events!.onEndOfTurn();
+    await waitFor(() => h.llm.requests.length === 2, 1000, "redirect request");
+
+    expect(messages(h)[1].status).toBe("interrupted");
+    expect(messages(h)[1].text).toBe(frozenText);
   });
 
   it("keeps completed content and retries by continuing after an LLM failure", async () => {

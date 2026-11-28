@@ -353,7 +353,7 @@ final class LocalSession {
             if let d = durationMs, d > 0 { seg.durationMs = Double(d) }
             seg.playedOffsetMs = seg.durationMs ?? seg.playedOffsetMs
             seg.audio = nil // free memory once played
-            updateMessage(run)
+            updateMessage(run, syncText: !isTextFrozen(run))
             checkFinished(run)
             pump()
 
@@ -364,7 +364,7 @@ final class LocalSession {
             seg.status = .played
             seg.playedOffsetMs = seg.durationMs ?? seg.playedOffsetMs
             seg.audio = nil
-            updateMessage(run)
+            updateMessage(run, syncText: !isTextFrozen(run))
             checkFinished(run)
             pump()
         }
@@ -494,6 +494,7 @@ final class LocalSession {
 
     private func beginInterruption() {
         guard dispatch(.speechDetected) else { return }
+        if let active { cancelMessageTimer(for: active) }
         holdClient()
         armInterruptTimer()
     }
@@ -521,11 +522,14 @@ final class LocalSession {
         guard ctx.state == .interrupted else { return }
         if ctx.beforeInterrupt == .paused || active == nil {
             dispatch(.interruptionIgnored)
+            if let active { updateMessage(active) }
             return
         }
         guard let active else { return }
         releaseClient(fromSegmentStart: false)
         dispatch(.resume(target: workTarget(active)))
+        updateMessage(active)
+        pump()
     }
 
     private enum UtteranceSource { case voice, text }
@@ -644,6 +648,7 @@ final class LocalSession {
         clearInterruptTimer()
         holdClient()
         dispatch(.pause)
+        if let active { updateMessage(active) }
     }
 
     private func resumeActive(fromSegmentStart: Bool) {
@@ -703,7 +708,8 @@ final class LocalSession {
 
     private func suspendRun(_ run: ResponseRun) {
         run.ttsTask?.cancel()
-        updateMessage(run, status: .suspended, heardText: run.heardText())
+        cancelMessageTimer(for: run)
+        updateMessage(run, status: .suspended, heardText: run.heardText(), syncText: false)
         run.prepareResume(fromSegmentStart: true)
         run.suspended = true
         if active === run {
@@ -774,7 +780,7 @@ final class LocalSession {
             messages.removeAll { $0.id == run.assistantMessageId }
             onMessageRemoved(run.assistantMessageId)
         } else {
-            updateMessage(run, status: .interrupted, heardText: run.heardText())
+            updateMessage(run, status: .interrupted, heardText: run.heardText(), syncText: false)
         }
         if active === run {
             active = nil
@@ -858,7 +864,7 @@ final class LocalSession {
                 run.addSegments(run.segmenter.flush())
                 run.generationComplete = true
                 run.generating = false
-                self.updateMessage(run)
+                if !self.isTextFrozen(run) { self.updateMessage(run) }
                 if run === self.active && self.ctx.state == .processing && !run.segments.isEmpty {
                     self.dispatch(.textStarted)
                 }
@@ -899,7 +905,7 @@ final class LocalSession {
     // MARK: - TTS pipeline with backpressure
 
     private func pump() {
-        guard let run = active, !run.cancelled, ctx.state != .error, !destroyed else { return }
+        guard let run = active, !run.cancelled, ctx.state != .error, ctx.state != .interrupted, !destroyed else { return }
 
         // 1. Send synthesized-but-unsent audio in order.
         for seg in run.segments {
@@ -1063,13 +1069,23 @@ final class LocalSession {
         return msg
     }
 
-    private func updateMessage(_ run: ResponseRun, status: MessageStatus? = nil, heardText: String? = nil) {
-        guard let idx = messages.firstIndex(where: { $0.id == run.assistantMessageId }) else { return }
+    /// Freeze visible text updates while the listener is actively interrupting or the answer is on hold,
+    /// so streaming text doesn't keep growing and pushing their dictation or follow-up down the screen.
+    private func isTextFrozen(_ run: ResponseRun) -> Bool {
+        run.suspended || (run === active && ctx.state == .interrupted)
+    }
+
+    private func cancelMessageTimer(for run: ResponseRun) {
         messageTimers[run.assistantMessageId]?.invalidate()
         messageTimers.removeValue(forKey: run.assistantMessageId)
+    }
+
+    private func updateMessage(_ run: ResponseRun, status: MessageStatus? = nil, heardText: String? = nil, syncText: Bool = true) {
+        guard let idx = messages.firstIndex(where: { $0.id == run.assistantMessageId }) else { return }
+        cancelMessageTimer(for: run)
 
         var msg = messages[idx]
-        msg.text = run.text
+        if syncText || msg.text.isEmpty { msg.text = run.text }
         if !run.sources.isEmpty { msg.sources = run.sources }
         if msg.status == .streaming || msg.status == .failed {
             msg.heardText = run.heardText()
@@ -1081,13 +1097,14 @@ final class LocalSession {
     }
 
     private func scheduleMessageUpdate(_ run: ResponseRun) {
+        guard !isTextFrozen(run) else { return }
         let id = run.assistantMessageId
         if messageTimers[id] != nil { return }
         messageTimers[id] = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: false) { [weak self, weak run] _ in
             Task { @MainActor in
                 guard let self else { return }
                 self.messageTimers.removeValue(forKey: id)
-                if let run, !run.cancelled { self.updateMessage(run) }
+                if let run, !run.cancelled, !self.isTextFrozen(run) { self.updateMessage(run) }
             }
         }
     }
